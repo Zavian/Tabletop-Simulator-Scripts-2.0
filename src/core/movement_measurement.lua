@@ -188,7 +188,6 @@ function onLoad()
     measuredObject = self.getVar("measuredObject")
     snapThreshold = self.getVar("snapThreshold") or 5
     drawCircles("far")
-    currentRange = "far"
 end
 
 function onUpdate()
@@ -215,16 +214,12 @@ function onUpdate()
         snappingEnabled = true
     end
 
-    if mDistance <= 8.9 then 
-        self.editButton({index = 0, label = "Very\nClose"})
-        self.setColorTint(ranges.veryClose.color)
-    elseif mDistance > 8.9 and mDistance <= 17.7 then
-        self.editButton({index = 0, label = "Close"})
-        self.setColorTint(ranges.close.color)
-    elseif mDistance > 17.7 then
-        self.editButton({index = 0, label = "Far"})
-        self.setColorTint(ranges.far.color)
-    end
+    -- Repaint only when the band changes: editButton and setColorTint every frame cost frame time.
+    local range = mDistance <= 8.9 and "veryClose" or (mDistance <= 17.7 and "close" or "far")
+    if range == currentRange then return end
+    currentRange = range
+    self.editButton({index = 0, label = ({veryClose = "Very\nClose", close = "Close", far = "Far"})[range]})
+    self.setColorTint(ranges[range].color)
 end
 
 function drawCircles(maxRange)

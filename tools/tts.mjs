@@ -4,7 +4,13 @@ import { execFileSync } from 'node:child_process';
 export const TTS = process.env.TTS_EXE || 'E:\\SteamLibrary\\steamapps\\common\\Tabletop Simulator\\tts.exe';
 
 export function tts(args, input) {
-  const out = execFileSync(TTS, ['--json', ...args], { input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  let out;
+  try {
+    out = execFileSync(TTS, ['--json', ...args], { input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    out = e.stdout; // a failed command still prints its JSON envelope with the error
+    if (!out) throw e;
+  }
   const json = JSON.parse(out);
   if (json.error) throw new Error(`${args.slice(0, 2).join(' ')}: ${json.error.message}`);
   return json.result;

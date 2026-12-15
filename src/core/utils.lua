@@ -133,33 +133,20 @@ function Utils.printTable(t)
 end
 
 -- Prints an error message to either the Black player (if seated) or to all players
-function Utils.error(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
+-- Sends msg to one player; without a usable color, to the first seated player, else to everyone.
+local function notify(msg, color, rgb)
+    if type(color) ~= "string" then color = Utils.getSeatedPlayers()[1] end
+    if color and Player[color] then
+        Player[color].broadcast(msg, rgb)
+    else
+        broadcastToAll(msg, rgb)
     end
-    Player[color_to_broadcast].broadcast("✘ "..msg, CONFIG.palette.red.rgb)
 end
 
-function Utils.success(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("✔ "..msg, CONFIG.palette.green.rgb)
-end
-
-function Utils.warning(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("" ..msg, CONFIG.palette.yellow.rgb)
-end
-
-function Utils.info(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("🛈 " ..msg, CONFIG.palette.aqua.rgb)
-end
+function Utils.error(msg, color_to_broadcast) notify("✘ " .. msg, color_to_broadcast, CONFIG.palette.red.rgb) end
+function Utils.success(msg, color_to_broadcast) notify("✔ " .. msg, color_to_broadcast, CONFIG.palette.green.rgb) end
+function Utils.warning(msg, color_to_broadcast) notify("" .. msg, color_to_broadcast, CONFIG.palette.yellow.rgb) end
+function Utils.info(msg, color_to_broadcast) notify("🛈 " .. msg, color_to_broadcast, CONFIG.palette.aqua.rgb) end
 
 function Utils.pingObject(player_color, object_guid)
     local obj = getObjectFromGUID(object_guid)
@@ -168,7 +155,10 @@ function Utils.pingObject(player_color, object_guid)
     end
 
     local obj_pos = obj.getPosition()
-    Player[player_color].pingTable(obj_pos)
+    -- Pinging for an empty seat raises a null-reference error in TTS.
+    if Player[player_color] and Player[player_color].seated then
+        Player[player_color].pingTable(obj_pos)
+    end
     Utils.HighlightObject(obj, player_color,5)
 end
 
@@ -458,7 +448,6 @@ function Utils.useFromBag(bag, obj_function, bag_callback_function, object_tag, 
             index = object_tag and Utils.getIndexObjectWithinByTag(bag, object_tag) or nil,
             callback_function = obj_function
         })
-        if obj_function then obj_function(obj) end -- this is more redundancy than anything else...
         if bag_callback_function then bag_callback_function() end
 
         return obj

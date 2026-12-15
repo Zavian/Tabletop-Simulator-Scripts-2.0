@@ -1,6 +1,7 @@
 Promise = {}
 
 function Promise.WaitUntilResting(obj, callback_function)
+    if obj == nil then return end
     Wait.condition(
         callback_function or function() end,
         function() -- Condition function

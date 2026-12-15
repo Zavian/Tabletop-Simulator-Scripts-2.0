@@ -14,13 +14,13 @@ local PARAMS = {
 }
 
 TargetedSpawn.caller = self
-TargetedSpawn.targetMarker = null;
+TargetedSpawn.targetMarker = nil
 
 function TargetedSpawn.create(contextText, varName, tagToPull)
     if not varName then varName = "spawnData" end
 
     -- TargetedSpawn.varName = varName
-    TargetedSpawn.targetMarker = null
+    TargetedSpawn.targetMarker = nil
     TargetedSpawn.caller = self
 
     self.addTag(OBJECT_TAGS.targeted_reticle)
@@ -53,10 +53,11 @@ function contextMenuFunction(player_color, tagToPull, varName)
     local targetMarker = TargetedSpawn.targetMarker
     local caller = TargetedSpawn.caller
 
-    if (targetMarker ~= null) then
+    -- Clicking again while a reticle is out cancels it.
+    if targetMarker ~= nil and not targetMarker.isDestroyed() then
         destroyObject(targetMarker)
-        utils.error("Cancelled", true)
-        targetMarker = nil
+        TargetedSpawn.targetMarker = nil
+        utils.error("Cancelled", player_color)
         return
     end
 
@@ -69,6 +70,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             Player[player_color].clearSelectedObjects()
         end
     })
+    TargetedSpawn.targetMarker = targetMarker
     targetMarker.setName("▶ Place me where you want the object to land. Right click for me to save. Rotation and positions are saved")
     targetMarker.setCustomObject(PARAMS.customObjectParams)
 
@@ -98,6 +100,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             }
         )
         destroyObject(targetMarker)
+        TargetedSpawn.targetMarker = nil
         utils.success("Spawn data saved in the GM Notes", player_color)
     end)
 end

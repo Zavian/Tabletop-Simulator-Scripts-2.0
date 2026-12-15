@@ -129,11 +129,12 @@ function loadSave()
     end
 end
 
+-- Keeps the other GM-note fields (add_bag, remove_bag): the +/- buttons need them.
 function updateGMNote()
-    local json = {
-        labelPos = labelPos,
-        labelRot = labelRot
-    }
+    local json = {}
+    if self.getGMNotes() ~= "" then json = JSON.decode(self.getGMNotes()) or {} end
+    json.labelPos = labelPos
+    json.labelRot = labelRot
     self.setGMNotes(JSON.encode(json))
 end
 

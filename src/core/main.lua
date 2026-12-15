@@ -144,6 +144,10 @@ function resetFlyButton(obj, color)
     flying.resetFlyButton(obj, color)
 end
 
+-- Same actions as the Fly Up / Fly Down context menu, callable from other scripts and tests.
+function flyUp(params) flying.flyUp(params.obj, params.color) end
+function flyDown(params) flying.flyDown(params.obj, params.color) end
+
 function initializeTableComponents()
     -- Here we initialize all the table items such as the npc commander or the player trackers
     local npc_commander = utils.getObjectByTag(OBJECT_TAGS.npc_commander)

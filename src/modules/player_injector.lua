@@ -858,31 +858,31 @@ function UI_SetVariable(player_color, variable)
     player_color.showInputDialog("Set " .. Utils.capitalize(variable:gsub("_", " ")),
         function (text, player_color)
             if text == "" or text == nil then 
-                utils.error("Must input something", player_color.color)
+                utils.error("Must input something", player_color)
                 return 
             end
 
             local callback = {
                 ["max_hp"] = function()
-                    Injector_setMaxHP(text, player_color.color)
+                    Injector_setMaxHP(text, player_color)
                 end,
                 ["max_stress"] = function()
-                    Injector_setMaxStress(text, player_color.color)
+                    Injector_setMaxStress(text, player_color)
                 end,
                 ["evasion"] = function()
                     setEvasion(text)
                 end,
                 ["max_armor"] = function()
-                    Injector_setMaxArmor(text, player_color.color)
+                    Injector_setMaxArmor(text, player_color)
                 end,
                 ["max_hope"] = function()
-                    Injector_setMaxHope(text, player_color.color)
+                    Injector_setMaxHope(text, player_color)
                 end, -- Comma fixed here
                 ["first_threshold"] = function()
-                    Injector_setMajorThreshold(text, player_color.color)
+                    Injector_setMajorThreshold(text, player_color)
                 end,
                 ["second_threshold"] = function()
-                    Injector_setSevereThreshold(text, player_color.color)
+                    Injector_setSevereThreshold(text, player_color)
                 end
             }
             

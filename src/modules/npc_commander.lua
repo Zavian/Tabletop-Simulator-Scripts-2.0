@@ -29,14 +29,20 @@ function onload()
 
     target_reticle.create("Mob Spawn Reticle", "monsterSpawnData", OBJECT_TAGS.monster_token)
     target_reticle.create("Save Card Reticle", "saveCardData", OBJECT_TAGS.clever_notecard)
-    self.addContextMenuItem("Update token", function()
+    self.addContextMenuItem("Update token", function(player_color)
+        if player_color ~= "Black" then return end
         Player["Black"].showOptionsDialog("Select tag", {OBJECT_TAGS.boss_token, OBJECT_TAGS.monster_token, OBJECT_TAGS.clever_notecard}, 1,
         function (selected_tag, index, player_color)
             Player["Black"].showInputDialog("Pastebin link", "",
                 function (text, player_color)
                     utils.getOnlineCode(text, function(script)
+                        -- TTS 2.0 stops Global when it copies an object whose script mentions
+                        -- setLuaScript, and this bag copies its templates on every take.
+                        if script and script:find("setLuaScript", 1, true) then
+                            utils.error("That script uses setLuaScript, which TTS 2.0 blocks in bag templates.", "Black")
+                            return
+                        end
                         if script then
-                            log(script)
                             utils.replaceObjectInBagByTag(self, selected_tag, function(spawned_object)
                                 spawned_object.setLock(true)
                                 spawned_object.setLuaScript(script)

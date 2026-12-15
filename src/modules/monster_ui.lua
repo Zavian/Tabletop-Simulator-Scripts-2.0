@@ -275,6 +275,10 @@ function onload(saved_data)
     if (saved_data ~= "") then
         data = JSON.decode(saved_data)
     end
+    -- Conditions and hidden state are saved, so a reload keeps them (hidden monsters stay hidden).
+    conditions = data.conditions or {}
+    data.conditions = conditions
+    _visible = not data.hidden
 
     local z_pos = 0.7
 
@@ -321,6 +325,7 @@ function onload(saved_data)
         lastAng = -1
         alignPivot()
         Global.call("initializeFlying", {guid = self.getGUID()})
+        if data.hidden then setVisible({visible = false}) end
     end, 0.75)
 end
 
@@ -331,6 +336,12 @@ function _init(params)
     end
 
     local json = params.data
+
+    -- A fresh spawn starts visible with no conditions, whatever the bag template saved.
+    conditions = {}
+    data.conditions = conditions
+    data.hidden = nil
+    _visible = true
 
     if json.image then
         self.setCustomObject(
@@ -564,6 +575,7 @@ function setupDMUI()
     self.addContextMenuItem("Set Name", function(player_color)
         if player_color ~= "Black" then
             utils.error("You must be GM to set names.", player_color)
+            return
         end
         Player["Black"].showInputDialog("Set Name", data.name,
             function (text, player_color)
@@ -620,6 +632,8 @@ function toggleCondition(conditionName, state)
     end
 
     conditions[conditionName] = conditionState
+    data.conditions = conditions
+    updateSave()
     self.UI.setAttribute(conditionName, "active", conditionState)
 end
 
@@ -662,6 +676,8 @@ end
 
 function setVisible(params)
     _visible = params.visible
+    data.hidden = not _visible or nil
+    updateSave()
 
     local c = self.getColorTint()
     if not _visible then

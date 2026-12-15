@@ -188,6 +188,10 @@ function resetFlyButton(obj, color)
     flying.resetFlyButton(obj, color)
 end
 
+-- Same actions as the Fly Up / Fly Down context menu, callable from other scripts and tests.
+function flyUp(params) flying.flyUp(params.obj, params.color) end
+function flyDown(params) flying.flyDown(params.obj, params.color) end
+
 function initializeTableComponents()
     -- Here we initialize all the table items such as the npc commander or the player trackers
     local npc_commander = utils.getObjectByTag(OBJECT_TAGS.npc_commander)
@@ -2748,33 +2752,20 @@ function Utils.printTable(t)
 end
 
 -- Prints an error message to either the Black player (if seated) or to all players
-function Utils.error(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
+-- Sends msg to one player; without a usable color, to the first seated player, else to everyone.
+local function notify(msg, color, rgb)
+    if type(color) ~= "string" then color = Utils.getSeatedPlayers()[1] end
+    if color and Player[color] then
+        Player[color].broadcast(msg, rgb)
+    else
+        broadcastToAll(msg, rgb)
     end
-    Player[color_to_broadcast].broadcast("✘ "..msg, CONFIG.palette.red.rgb)
 end
 
-function Utils.success(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("✔ "..msg, CONFIG.palette.green.rgb)
-end
-
-function Utils.warning(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("" ..msg, CONFIG.palette.yellow.rgb)
-end
-
-function Utils.info(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("🛈 " ..msg, CONFIG.palette.aqua.rgb)
-end
+function Utils.error(msg, color_to_broadcast) notify("✘ " .. msg, color_to_broadcast, CONFIG.palette.red.rgb) end
+function Utils.success(msg, color_to_broadcast) notify("✔ " .. msg, color_to_broadcast, CONFIG.palette.green.rgb) end
+function Utils.warning(msg, color_to_broadcast) notify("" .. msg, color_to_broadcast, CONFIG.palette.yellow.rgb) end
+function Utils.info(msg, color_to_broadcast) notify("🛈 " .. msg, color_to_broadcast, CONFIG.palette.aqua.rgb) end
 
 function Utils.pingObject(player_color, object_guid)
     local obj = getObjectFromGUID(object_guid)
@@ -2783,7 +2774,10 @@ function Utils.pingObject(player_color, object_guid)
     end
 
     local obj_pos = obj.getPosition()
-    Player[player_color].pingTable(obj_pos)
+    -- Pinging for an empty seat raises a null-reference error in TTS.
+    if Player[player_color] and Player[player_color].seated then
+        Player[player_color].pingTable(obj_pos)
+    end
     Utils.HighlightObject(obj, player_color,5)
 end
 
@@ -3073,7 +3067,6 @@ function Utils.useFromBag(bag, obj_function, bag_callback_function, object_tag, 
             index = object_tag and Utils.getIndexObjectWithinByTag(bag, object_tag) or nil,
             callback_function = obj_function
         })
-        if obj_function then obj_function(obj) end -- this is more redundancy than anything else...
         if bag_callback_function then bag_callback_function() end
 
         return obj
@@ -3141,13 +3134,13 @@ local PARAMS = {
 }
 
 TargetedSpawn.caller = self
-TargetedSpawn.targetMarker = null;
+TargetedSpawn.targetMarker = nil
 
 function TargetedSpawn.create(contextText, varName, tagToPull)
     if not varName then varName = "spawnData" end
 
     -- TargetedSpawn.varName = varName
-    TargetedSpawn.targetMarker = null
+    TargetedSpawn.targetMarker = nil
     TargetedSpawn.caller = self
 
     self.addTag(OBJECT_TAGS.targeted_reticle)
@@ -3180,10 +3173,11 @@ function contextMenuFunction(player_color, tagToPull, varName)
     local targetMarker = TargetedSpawn.targetMarker
     local caller = TargetedSpawn.caller
 
-    if (targetMarker ~= null) then
+    -- Clicking again while a reticle is out cancels it.
+    if targetMarker ~= nil and not targetMarker.isDestroyed() then
         destroyObject(targetMarker)
-        utils.error("Cancelled", true)
-        targetMarker = nil
+        TargetedSpawn.targetMarker = nil
+        utils.error("Cancelled", player_color)
         return
     end
 
@@ -3196,6 +3190,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             Player[player_color].clearSelectedObjects()
         end
     })
+    TargetedSpawn.targetMarker = targetMarker
     targetMarker.setName("▶ Place me where you want the object to land. Right click for me to save. Rotation and positions are saved")
     targetMarker.setCustomObject(PARAMS.customObjectParams)
 
@@ -3225,6 +3220,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             }
         )
         destroyObject(targetMarker)
+        TargetedSpawn.targetMarker = nil
         utils.success("Spawn data saved in the GM Notes", player_color)
     end)
 end
@@ -3511,9 +3507,13 @@ function updateLabel()
     self.UI.setAttribute("rangeLabel", "color", colorToHex(RANGE_COLORS[band] or {1, 1, 1, 1}))
 end
 
+local target = nil
+
 function onUpdate()
     if not ready or not targetGuid then return end
-    local target = getObjectFromGUID(targetGuid)
+    if target == nil or target.isDestroyed() then
+        target = getObjectFromGUID(targetGuid)
+    end
     if not target then
         destroyObject(self)
         return
@@ -3526,8 +3526,13 @@ function onUpdate()
     local shadowPos = self.getPosition()
     local targetY = shadowPos.y + currentOffset
     local selfPos = target.getPosition()
+    local aligned = math.abs(selfPos.x - shadowPos.x) <= 0.01
+        and math.abs(selfPos.z - shadowPos.z) <= 0.01
+        and math.abs(selfPos.y - targetY) <= 0.01
 
     local isHeld = target.held_by_color ~= nil or self.held_by_color ~= nil
+    -- At rest and lined up is the usual case: skip scanning every player's selection each frame.
+    if not isHeld and aligned and self.resting then return end
     if not isHeld then
         local players = Player.getPlayers()
         for _, p in ipairs(players) do
@@ -3548,13 +3553,8 @@ function onUpdate()
         target.setPosition({shadowPos.x, targetY, shadowPos.z})
         target.setVelocity({0, 0, 0})
         target.setAngularVelocity({0, 0, 0})
-    else
-        if math.abs(selfPos.x - shadowPos.x) > 0.01 
-            or math.abs(selfPos.z - shadowPos.z) > 0.01 
-            or math.abs(selfPos.y - targetY) > 0.01 
-        then
-            target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
-        end
+    elseif not aligned then
+        target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
     end
 end
 ]]
@@ -3840,7 +3840,6 @@ function onLoad()
     measuredObject = self.getVar("measuredObject")
     snapThreshold = self.getVar("snapThreshold") or 5
     drawCircles("far")
-    currentRange = "far"
 end
 
 function onUpdate()
@@ -3867,16 +3866,12 @@ function onUpdate()
         snappingEnabled = true
     end
 
-    if mDistance <= 8.9 then 
-        self.editButton({index = 0, label = "Very\nClose"})
-        self.setColorTint(ranges.veryClose.color)
-    elseif mDistance > 8.9 and mDistance <= 17.7 then
-        self.editButton({index = 0, label = "Close"})
-        self.setColorTint(ranges.close.color)
-    elseif mDistance > 17.7 then
-        self.editButton({index = 0, label = "Far"})
-        self.setColorTint(ranges.far.color)
-    end
+    -- Repaint only when the band changes: editButton and setColorTint every frame cost frame time.
+    local range = mDistance <= 8.9 and "veryClose" or (mDistance <= 17.7 and "close" or "far")
+    if range == currentRange then return end
+    currentRange = range
+    self.editButton({index = 0, label = ({veryClose = "Very\nClose", close = "Close", far = "Far"})[range]})
+    self.setColorTint(ranges[range].color)
 end
 
 function drawCircles(maxRange)
@@ -3937,6 +3932,7 @@ __bundle_register("src.core.promise", function(require, _LOADED, __bundle_regist
 Promise = {}
 
 function Promise.WaitUntilResting(obj, callback_function)
+    if obj == nil then return end
     Wait.condition(
         callback_function or function() end,
         function() -- Condition function
