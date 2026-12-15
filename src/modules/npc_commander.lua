@@ -32,7 +32,7 @@ function onload()
     self.addContextMenuItem("Update token", function()
         Player["Black"].showOptionsDialog("Select tag", {OBJECT_TAGS.boss_token, OBJECT_TAGS.monster_token, OBJECT_TAGS.clever_notecard}, 1,
         function (selected_tag, index, player_color)
-            Player["Black"].showInputDialog("Pastebin link",
+            Player["Black"].showInputDialog("Pastebin link", "",
                 function (text, player_color)
                     utils.getOnlineCode(text, function(script)
                         if script then
@@ -50,7 +50,7 @@ function onload()
 end
 
 function initializeSelfUI() 
-    debug = #utils.getSeatedPlayers() == 1
+    local debug = #utils.getSeatedPlayers() == 1
 
     local inputs = {
         {
