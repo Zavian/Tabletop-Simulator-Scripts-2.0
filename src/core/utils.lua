@@ -340,17 +340,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     destination_obj.UI.setXml(xml)
 end
 
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
-end
-
 function Utils.HighlightObject(obj, color, duration)
     if not obj or obj.isDestroyed() then return end
     if not color then color = {1,1,0} end

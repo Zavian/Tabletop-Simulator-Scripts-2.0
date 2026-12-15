@@ -5,3 +5,4 @@ GEMINI.md
 dist/.tts/
 dist/*.bundle.lua
 /.antigravitycli
+/archive/

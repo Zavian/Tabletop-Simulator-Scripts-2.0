@@ -12,8 +12,13 @@ local event = require("src.core.events")
 
 local state = nil
 local ready = false
-local lastAng = -1
-local frame = 0
+local lastAng = -1      -- -1 forces a full resend (set after any UI rebuild)
+local sentAttr = {}     -- last attribute string sent per panel id
+-- Random phase so every token doesn't re-layout its panel on the same frame.
+local frame = math.random(0, 7)
+-- Camera yaw is snapped to this many degrees: each panel update re-lays out the whole panel.
+local PIVOT_STEP = 5
+local seenRot = nil     -- yaw at the previous check; panels re-align once it stops changing
 local IM_BOSS = false
 local _visible = true
 
@@ -56,35 +61,42 @@ function updateSave()
     utils.updateSave(self, data)
 end
 
+-- setAttributes re-lays out the whole panel, so only send values that changed.
+local function sendAttr(id, attr, value, force)
+    if force or sentAttr[id] ~= value then
+        sentAttr[id] = value
+        self.UI.setAttributes(id, { [attr] = value })
+    end
+end
+
 function alignPivot()
     local p = Player["Black"]
     if (p) then
         local pRot = p.getPointerRotation()
-        if (pRot ~=nil and (pRot ~=lastAng or self.isSmoothMoving())) then
+        if pRot == nil then return end
+        pRot = math.floor(pRot / PIVOT_STEP + 0.5) * PIVOT_STEP
+        local force = (lastAng == -1)
+        -- Camera still turning: wait until it settles (TTS 2.0 panel re-layout is costly).
+        if not force and pRot ~= seenRot then
+            seenRot = pRot
+            return
+        end
+        if (pRot ~= lastAng or self.isSmoothMoving()) then
             lastAng = pRot
             local rot = self.getRotation()
-            local ang = Vector(-rot.x, -rot.z, rot.y-pRot+180)
             local scale = self.getScale()
-            
+
             if( not data.height or data.height < 0 ) then
                 if (self.hasTag(OBJECT_TAGS.monster_token)) then
                     data.height = 200
-                else 
+                else
                     data.height = 250
                 end
             end
-    
-            self.UI.setAttributes("scale", {
-                scale=1/scale.x.." "..1/scale.z.." "..1/scale.y
-            })
-            self.UI.setAttributes("pivot", {
-                rotation=ang.x.." "..ang.y.." "..ang.z
-            })
 
-
-            self.UI.setAttributes("height", {
-                position="0 0 "..tostring(-data.height)
-            })
+            sendAttr("scale", "scale", 1/scale.x.." "..1/scale.z.." "..1/scale.y, force)
+            sendAttr("pivot", "rotation", string.format("%.0f %.0f %.0f", -rot.x, -rot.z, rot.y - pRot + 180), force)
+            sendAttr("height", "position", "0 0 "..tostring(-data.height), force)
         end
     end
 end

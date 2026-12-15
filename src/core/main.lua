@@ -92,8 +92,9 @@ function onObjectLeaveContainer(container, leave_object)
     })
     container.putObject(newObj)
 end
+-- Infinite containers only change through search (drop while searching) or script putObject.
 function tryObjectEnterContainer(container, object)
-    if container == COMPONENTS.npc_commander and not _SEARCHING then
+    if container.hasTag(OBJECT_TAGS.infinite_container) and not _SEARCHING then
         return false
     end
     return true

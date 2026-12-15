@@ -195,6 +195,21 @@ local BAR_WIDTH, BAR_PADDING, BAR_SPACING, BAR_MAX_CELL = 424, 3, 2, 36
 local BAR_CELL_HEIGHT = { hp = 36 }
 local BAR_CELL_HEIGHT_DEFAULT = 30
 
+-- TTS 2.0: getXmlTable() returns {} until a pending setXmlTable() is applied (about a frame),
+-- so back-to-back bar updates read the last table we set instead.
+local lastXmlTable = nil
+
+local function getXml()
+    local t = self.UI.getXmlTable()
+    if #t == 0 and lastXmlTable then return lastXmlTable end
+    return t
+end
+
+local function setXml(t)
+    lastXmlTable = t
+    self.UI.setXmlTable(t)
+end
+
 local function fitBar(grid, amount)
     local cell = math.min(BAR_MAX_CELL, math.floor((BAR_WIDTH - 2 * BAR_PADDING - BAR_SPACING * (amount - 1)) / amount))
     grid.attributes.cellSize = cell .. " " .. (BAR_CELL_HEIGHT[grid.attributes.id] or BAR_CELL_HEIGHT_DEFAULT)
@@ -661,7 +676,9 @@ function onCollisionEnter(collision_info)
         return
     end
 
+    -- Only a player's drop counts; objects settling on load or pushed by physics have no last_held_by.
     local drop_player = drop.getVar("last_held_by")
+    if not drop_player then return end
     local data = utils.getData(self)
 
     -- CASE 1: No token is saved yet.
@@ -749,7 +766,7 @@ function Injector_setMaxHP(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "hp")  
     grid.children = {}
     fitBar(grid, amount)
@@ -770,7 +787,7 @@ function Injector_setMaxHP(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
     
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_hp = amount, hp = current_amount })
     updateMini()
 end
@@ -785,7 +802,7 @@ function Injector_setMaxStress(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "stress")
     grid.children = {}
     fitBar(grid, amount)    
@@ -806,7 +823,7 @@ function Injector_setMaxStress(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
 
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_stress = amount, stress = current_amount })
     updateMini()
 end
@@ -822,7 +839,7 @@ function Injector_setMaxArmor(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "armor_slots")
     grid.children = {}
 
@@ -841,7 +858,7 @@ function Injector_setMaxArmor(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
 
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_armor = amount, armor = current_amount })
     self.UI.setAttribute("armor_display", "text", current_amount)
     updateMini()
@@ -865,7 +882,7 @@ function Injector_setMaxHope(amount, player_color, current_amount)
         current_amount = amount
     end
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "hope")
     if grid then
         grid.children = {}
@@ -887,7 +904,7 @@ function Injector_setMaxHope(amount, player_color, current_amount)
             table.insert(grid.children, { tag = "Image", attributes = attributes })
         end
 
-        self.UI.setXmlTable(xml_table)
+        setXml(xml_table)
     end
 
     utils.appendData(self, { max_hope = amount, hope = current_amount })
@@ -1496,17 +1513,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     local xml = script:sub(script:find("StartXML")+8, script:find("StopXML")-1)
     xml = xml:gsub("&", "&amp;")
     destination_obj.UI.setXml(xml)
-end
-
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
 end
 
 function Utils.HighlightObject(obj, color, duration)

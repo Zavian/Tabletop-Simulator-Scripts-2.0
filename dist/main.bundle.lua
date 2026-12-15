@@ -136,8 +136,9 @@ function onObjectLeaveContainer(container, leave_object)
     })
     container.putObject(newObj)
 end
+-- Infinite containers only change through search (drop while searching) or script putObject.
 function tryObjectEnterContainer(container, object)
-    if container == COMPONENTS.npc_commander and not _SEARCHING then
+    if container.hasTag(OBJECT_TAGS.infinite_container) and not _SEARCHING then
         return false
     end
     return true
@@ -2952,17 +2953,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     local xml = script:sub(script:find("StartXML")+8, script:find("StopXML")-1)
     xml = xml:gsub("&", "&amp;")
     destination_obj.UI.setXml(xml)
-end
-
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
 end
 
 function Utils.HighlightObject(obj, color, duration)
