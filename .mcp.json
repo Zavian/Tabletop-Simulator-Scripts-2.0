@@ -3,6 +3,10 @@
     "tts": {
       "command": "node",
       "args": [".server/server.mjs"]
+    },
+    "tabletop-simulator": {
+      "command": "E:\\SteamLibrary\\steamapps\\common\\Tabletop Simulator\\tts.exe",
+      "args": ["mcp"]
     }
   }
 }
