@@ -502,57 +502,23 @@ function setMaxArmor(amount, current_amount, t)
     return t
 end
 
-local function isFilled(prefix, i, imgs)
-    return self.UI.getAttribute(prefix .. i, "image") ~= imgs.empty
+-- Pips are drawn from data. TTS 2.0 returns a UI attribute's old value until the next frame,
+-- so reading pips back from the UI miscounts when two changes land in one frame.
+local function step(kind, maxKey, delta)
+    local value = data[kind] or 0
+    local nextValue = value + delta
+    if nextValue < 0 or nextValue > (data[maxKey] or 0) then return end
+    data[kind] = nextValue
+    local pip = delta < 0 and value or nextValue
+    self.UI.setAttribute(kind .. "_" .. pip, "image", delta < 0 and images[kind].empty or images[kind].filled)
 end
 
-local function setPip(prefix, i, imgs, filled)
-    self.UI.setAttribute(prefix .. i, "image", filled and imgs.filled or imgs.empty)
-end
-
-local function lastFilled(index, prefix, imgs)
-    local children = self.UI.getXmlTable()[index].children
-    for i = #children, 1, -1 do
-        if isFilled(prefix, i, imgs) then return i end
-    end
-end
-
-local function firstEmpty(index, prefix, imgs)
-    local children = self.UI.getXmlTable()[index].children
-    for i = 1, #children do
-        if not isFilled(prefix, i, imgs) then return i end
-    end
-end
-
-function sufferHP()
-    local i = lastFilled(1, "hp_", images.hp)
-    if i then setPip("hp_", i, images.hp, false) data.hp = data.hp - 1 end
-end
-
-function healHP()
-    local i = firstEmpty(1, "hp_", images.hp)
-    if i then setPip("hp_", i, images.hp, true) data.hp = data.hp + 1 end
-end
-
-function sufferStress()
-    local i = lastFilled(2, "stress_", images.stress)
-    if i then setPip("stress_", i, images.stress, false) data.stress = data.stress - 1 end
-end
-
-function healStress()
-    local i = firstEmpty(2, "stress_", images.stress)
-    if i then setPip("stress_", i, images.stress, true) data.stress = data.stress + 1 end
-end
-
-function loseArmor()
-    local i = lastFilled(3, "armor_", images.armor)
-    if i then setPip("armor_", i, images.armor, false) end
-end
-
-function gainArmor()
-    local i = firstEmpty(3, "armor_", images.armor)
-    if i then setPip("armor_", i, images.armor, true) end
-end
+function sufferHP() step("hp", "maxHp", -1) end
+function healHP() step("hp", "maxHp", 1) end
+function sufferStress() step("stress", "maxStress", -1) end
+function healStress() step("stress", "maxStress", 1) end
+function loseArmor() step("armor", "maxArmor", -1) end
+function gainArmor() step("armor", "maxArmor", 1) end
 
 function getHP()
     return data.hp

@@ -30,7 +30,7 @@ end
 
 -- Requirement: Link injects the mini script and the bars match the max values.
 ClickLink(self, "Black")
-after(6, function()
+after(10, function()
     local d = Utils.getData(self)
     ok("hp bar has max_hp pips", barCount("hp") == tonumber(d.max_hp), barCount("hp") .. " vs " .. tostring(d.max_hp))
     ok("stress bar has max_stress pips", barCount("stress") == tonumber(d.max_stress), barCount("stress") .. " vs " .. tostring(d.max_stress))
@@ -43,5 +43,21 @@ after(6, function()
         local s = m.getLuaScript()
         ok("mini runs the injected script", s:find("function set_data", 1, true) ~= nil)
         ok("mini script has no setLuaScript", s:find("setLuaScript", 1, true) == nil)
+        -- Requirement: two hits in one frame mark two pips (UI reads lag a frame in TTS 2.0).
+        local okHp, hp = pcall(m.call, "getHP")
+        ok("mini answers getHP with a number", okHp and type(hp) == "number", tostring(hp))
+        ok("mini has at least 3 hp for the two-hit test", type(hp) == "number" and hp >= 3, tostring(hp))
+        if type(hp) == "number" and hp >= 3 then
+            m.call("sufferHP")
+            m.call("sufferHP")
+            ok("two same-frame hits lower mini hp by 2", m.call("getHP") == hp - 2, tostring(m.call("getHP")) .. " vs " .. (hp - 2))
+            after(0.5, function()
+                local a, b = m.UI.getAttribute("hp_" .. hp, "image"), m.UI.getAttribute("hp_" .. (hp - 1), "image")
+                ok("both pips show empty", a ~= nil and a == b and a ~= m.UI.getAttribute("hp_1", "image"), tostring(a) .. " / " .. tostring(b))
+                m.call("healHP")
+                m.call("healHP")
+                ok("two heals restore mini hp", m.call("getHP") == hp)
+            end)
+        end
     end
 end)

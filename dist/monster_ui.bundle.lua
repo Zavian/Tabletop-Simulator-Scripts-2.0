@@ -67,6 +67,9 @@ local IM_BOSS = false
 local _visible = true
 
 local _myPosition = nil
+-- Condition states as last set. TTS 2.0 returns a UI attribute's old value until the next frame,
+-- so conditions are tracked here instead of read back from the panel.
+local conditions = {}
 
 local data={
     name = "Monster",
@@ -509,7 +512,7 @@ local function conditionsRowXml(plateHeight)
     local out = {}
     for _, id in ipairs(CONDITION_ORDER) do
         local gmOnly = id == "hidden" and ' visibility="Black"' or ''
-        out[#out + 1] = '<Panel id="' .. id .. '" active="false" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
+        out[#out + 1] = '<Panel id="' .. id .. '" active="' .. (conditions[id] == "true" and "true" or "false") .. '" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
             .. '<Image image="' .. conditionIcon(id) .. '" color="#05060A" preserveAspect="true" />'
             .. '<Panel padding="3"><Image image="' .. conditionIcon(id) .. '" preserveAspect="true" /></Panel></Panel>'
     end
@@ -571,15 +574,10 @@ end
 
 -- Max HP / stress changed: the pip grid size changes, so the whole panel is rebuilt.
 function rebuildUI()
-    local active = {}
-    for _, id in ipairs({"restrained", "vulnerable", "stressed", "bloodied", "hidden"}) do
-        active[id] = self.UI.getAttribute(id, "active")
-    end
+    -- Active conditions are written into the XML itself: attributes set right after setXml
+    -- can land before the new XML applies and be lost.
     self.UI.setXml(mainXml() .. conditionsXml())
     Wait.frames(function()
-        for id, value in pairs(active) do
-            if value == "true" then toggleCondition(id, "true") end
-        end
         lastAng = -1
         alignPivot()
     end, 10)
@@ -662,19 +660,19 @@ end
 function toggleCondition(conditionName, state)
     local conditionState = state
     if (conditionState == nil) then
-        conditionState = self.UI.getAttribute(conditionName, "active") == "true" and "false" or "true"
+        conditionState = conditions[conditionName] == "true" and "false" or "true"
     end
 
+    conditions[conditionName] = conditionState
     self.UI.setAttribute(conditionName, "active", conditionState)
 end
 
 function setHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "true")
-
+    toggleCondition("hidden", "true")
 end
 
 function clearHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "false")
+    toggleCondition("hidden", "false")
 end
 
 function hasScriptingTags(obj)
