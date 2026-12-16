@@ -19,7 +19,9 @@
 -- (title, slug, or the title up to its first comma, so [[Elan]] finds "Elan,
 -- Mother of the Gods"). TTS text cannot be clicked in parts, so links that
 -- resolve are colored in the text and listed as buttons right under their
--- paragraph; the rest point into the private vault and are dimmed and slanted.
+-- paragraph; the rest point into the private vault and are dimmed.
+-- No italics anywhere: TTS's UI font has no italic face, so Unity slants
+-- regular letters and they smear; emphasis is colour instead.
 
 local Garden = {}
 
@@ -119,7 +121,7 @@ local function resolve(target)
     return byKey[(linkKey(target))]
 end
 
--- Turns marker pairs (**bold**, *italic*, ~~struck~~) into rich text; an
+-- Turns marker pairs (**bold**, *emphasis*, ~~struck~~) into rich text; an
 -- unpaired marker stays as is.
 local function emphasis(s, marker, pattern, open, close)
     local _, count = s:gsub(pattern, "")
@@ -157,8 +159,8 @@ local function inline(s, links)
             links[#links + 1] = idx
             out[#out + 1] = "<color=" .. ACCENT .. ">" .. label .. "</color>"
         else
-            -- Points into the private vault: dim and slanted, like the site's.
-            out[#out + 1] = "<i><color=" .. UNRESOLVED .. ">" .. label .. "</color></i>"
+            -- Points into the private vault: dim, like the site's.
+            out[#out + 1] = "<color=" .. UNRESOLVED .. ">" .. label .. "</color>"
         end
         i = b + 2
     end
@@ -166,7 +168,7 @@ local function inline(s, links)
     -- Unity text has no strikethrough: struck text is dimmed instead.
     text = emphasis(text, "~~", "~~", "<color=" .. FAINT .. "88>", "</color>")
     text = emphasis(text, "**", "%*%*", "<b>", "</b>")
-    return emphasis(text, "*", "%*", "<i>", "</i>")
+    return emphasis(text, "*", "%*", "<color=" .. GOLD .. ">", "</color>")
 end
 
 ------------------------------------------------------------------------------
@@ -483,24 +485,24 @@ local function renderBox(L, b, ctx)
 
     local inner = { self = ctx.self, width = ctx.width - 28, color = b.tint or ctx.color }
     local out = {}
-    -- A colored quote is, as on the site, a wash of its color with italic text.
+    -- A colored quote is, as on the site, a wash of its color with text in it.
     local wash = b.tint and b.tint .. "0f" or CARD
     out[#out + 1] = '<VerticalLayout color="' .. wash .. '" padding="14 14 12 12" spacing="6" childForceExpandHeight="false">'
     if b.title then
         local links = {}
-        out[#out + 1] = text("<i>" .. inline(b.title, links) .. "</i>", L.body + 1, inner.color)
+        out[#out + 1] = text(inline(b.title, links), L.body + 1, inner.color)
         out[#out + 1] = chips(L, links, inner.width, ctx.self)
     end
-    out[#out + 1] = renderBlocks(L, b.blocks, inner, b.style == "quote" or b.tint ~= nil)
+    out[#out + 1] = renderBlocks(L, b.blocks, inner)
     out[#out + 1] = "</VerticalLayout>"
     return table.concat(out)
 end
 
--- Headings as on the site: italic, regular weight, in ink, well above the body.
+-- Headings: regular weight, in ink, well above the body.
 local HEADING_SIZE = { 26, 22, 19, 17, 16, 15 }
 
 -- ctx: { self = note index, width = room for content, color = text color or nil }
-renderBlocks = function(L, blocks, ctx, italic)
+renderBlocks = function(L, blocks, ctx)
     local out = {}
     for _, b in ipairs(blocks) do
         if b.kind == "text" or b.kind == "heading" then
@@ -509,9 +511,9 @@ renderBlocks = function(L, blocks, ctx, italic)
             if b.kind == "heading" then
                 -- Extra room above a heading, on top of the layout's spacing.
                 if #out > 0 then out[#out + 1] = '<Panel preferredHeight="10" minHeight="10" />' end
-                out[#out + 1] = text("<i>" .. rich .. "</i>", (HEADING_SIZE[b.level] or 15) + L.body - 15, ctx.color)
+                out[#out + 1] = text(rich, (HEADING_SIZE[b.level] or 15) + L.body - 15, ctx.color)
             else
-                out[#out + 1] = text(italic and "<i>" .. rich .. "</i>" or rich, L.body, ctx.color)
+                out[#out + 1] = text(rich, L.body, ctx.color)
             end
             out[#out + 1] = chips(L, links, ctx.width, ctx.self)
         elseif b.kind == "image" then
@@ -559,7 +561,7 @@ end
 
 local function renderNote(L, i, n)
     local out = {
-        text("<i>" .. n.title .. "</i>", 30, INK),
+        text(n.title, 30, INK),
         text(n.section, 13, MUTED),
         divider(),
         renderBlocks(L, n.blocks, { self = i, width = contentWidth(L) }),
@@ -598,11 +600,11 @@ end
 local function renderSide(L)
     local wide = L.key == "w"
     local out = {}
-    out[#out + 1] = '<Panel id="' .. id(L, "side") .. '" active="false" rectAlignment="MiddleRight" offsetXY="-8 0" width="' .. L.W
+    out[#out + 1] = '<Panel id="' .. id(L, "side") .. '" active="false" rectAlignment="MiddleRight" offsetXY="-54 0" width="' .. L.W
         .. '" height="' .. L.H .. '" color="' .. BG .. '" outline="#d9b45b55" outlineSize="1 1">'
     -- Row one: the title, and closing on the right.
     out[#out + 1] = '<Text rectAlignment="UpperLeft" offsetXY="' .. PAD .. ' -12" width="' .. (L.W - 2 * PAD - 40) .. '" height="34"'
-        .. ' fontSize="22" fontStyle="Italic" color="' .. GOLD .. '" alignment="MiddleLeft" text="Astravian Compendium" />'
+        .. ' fontSize="22" color="' .. GOLD .. '" alignment="MiddleLeft" text="Astravian Compendium" />'
     out[#out + 1] = headerButton("✕", "gardenToggle", "UpperRight", -PAD, -13, 32, "Hide the compendium", "#00000000")
     -- Row two: back, index, search, and this player's sidebar size.
     out[#out + 1] = headerButton("‹", "gardenBack", "UpperLeft", PAD, -52, 32, "Back")
@@ -610,8 +612,11 @@ local function renderSide(L)
     out[#out + 1] = headerButton(wide and "Shrink" or "Expand", "gardenResize", "UpperRight", -PAD, -52, 76,
         wide and "Back to the narrow sidebar" or "A wider sidebar, with bigger pictures", "#d9b45b40")
     out[#out + 1] = '<InputField id="' .. id(L, "search") .. '" onValueChanged="gardenSearch" rectAlignment="UpperLeft" offsetXY="' .. (PAD + 104)
-        .. ' -52" width="' .. (L.W - 2 * PAD - 104 - 82) .. '" height="32" fontSize="15" placeholder="Search..."'
+        .. ' -52" width="' .. (L.W - 2 * PAD - 104 - 82) .. '" height="32" fontSize="15" placeholder=" "'
         .. ' colors="#ffffff10|#ffffff18|#ffffff20|#ffffff08" textColor="' .. INK .. '" characterLimit="60" />'
+    -- Shown per player while their query is empty; replaces `placeholder`, which Unity slants.
+    out[#out + 1] = '<Text id="' .. id(L, "search_hint") .. '" active="false" raycastTarget="false" rectAlignment="UpperLeft" offsetXY="' .. (PAD + 114)
+        .. ' -52" width="' .. (L.W - 2 * PAD - 104 - 102) .. '" height="32" fontSize="15" color="' .. MUTED .. '" alignment="MiddleLeft" text="Search..." />'
     out[#out + 1] = '<Panel rectAlignment="UpperCenter" offsetXY="0 -' .. (HEAD - 1) .. '" width="' .. L.W .. '" height="1" color="#d9b45b40" />'
     out[#out + 1] = renderIndex(L)
     for i, n in ipairs(notes) do out[#out + 1] = renderNote(L, i, n) end
@@ -643,7 +648,8 @@ end
 
 local function renderXml()
     local out = {}
-    -- The tab: a book on the right edge, for whoever has the sidebar closed.
+    -- The tab: a book on the right edge, always shown. The sidebar opens left of
+    -- the tab column (the Cast and Notes tabs sit there too), so it covers none.
     out[#out + 1] = MARK .. ' onClick="gardenToggle" rectAlignment="MiddleRight" width="46" height="54"'
         .. ' color="' .. BG .. '" outline="#d9b45b88" outlineSize="1 1" raycastTarget="true"'
         .. ' tooltip="The Garden" tooltipPosition="Left">'
@@ -689,7 +695,7 @@ end
 
 local function refresh()
     if not ready then return end
-    local closed, onIndex, empty, viewing = {}, {}, {}, {}
+    local onIndex, empty, viewing, hint = {}, {}, {}, {}
     local side = { n = {}, w = {} }
     local onNote, itemTo, onImage = {}, {}, {}
     local sectionOpen, sectionShut = {}, {} -- section -> colors
@@ -703,11 +709,8 @@ local function refresh()
     for _, p in ipairs(Player.getPlayers()) do seated[#seated + 1] = p.color end
     for _, c in ipairs(seated) do
         local v = view(c)
-        if v.open then
-            table.insert(side[v.wide and "w" or "n"], c)
-        else
-            table.insert(closed, c)
-        end
+        if v.open then table.insert(side[v.wide and "w" or "n"], c) end
+        if v.query == "" then table.insert(hint, c) end
         if v.image then
             table.insert(viewing, c)
             table.insert(onImage[v.image], c)
@@ -733,13 +736,13 @@ local function refresh()
         end
     end
 
-    showTo("garden_tab", closed)
     -- Below a sidebar, who sees what is the same for both sizes: whoever
     -- uses the other size has that whole sidebar hidden anyway.
     for _, L in ipairs(SIZES) do
         showTo(id(L, "side"), side[L.key])
         showTo(id(L, "index"), onIndex)
         showTo(id(L, "none"), empty)
+        showTo(id(L, "search_hint"), hint)
         local section = nil
         for i, n in ipairs(notes) do
             showTo(id(L, "note_" .. i), onNote[i])
@@ -763,10 +766,29 @@ local function go(color, note)
     refresh()
 end
 
+-- The sidebar windows (this one, the Cast and the stage's Notes) share one
+-- slot per player: opening one closes the others. An object script takes part
+-- by setting SIDEBAR_PANEL = true and defining sidebarClose({ color }).
+local function closeOthers(color, by)
+    if by ~= "garden" and view(color).open then
+        view(color).open = false
+        refresh()
+    end
+    for _, o in ipairs(getObjects()) do
+        if o.getGUID() ~= by and o.getVar("SIDEBAR_PANEL") then o.call("sidebarClose", { color = color }) end
+    end
+end
+
+-- Called by an object script that just opened its window: { color, by = its GUID }.
+function sidebarOpened(params)
+    closeOthers(params.color, params.by)
+end
+
 function gardenToggle(player)
     local v = view(player.color)
     v.open = not v.open
     refresh()
+    if v.open then closeOthers(player.color, "garden") end
 end
 
 -- The two sizes have their own search fields, and a field's text lives on
@@ -781,6 +803,19 @@ end
 function gardenOpen(player, value)
     local idx = tonumber(value)
     if idx and notes[idx] then go(player.color, idx) end
+end
+
+-- For other scripts (the cast book): opens a player's sidebar on the note with
+-- this title, via Global.call("gardenOpenTitle", { color = ..., title = ... }).
+-- Returns false when no published note has that title.
+function gardenOpenTitle(params)
+    local idx = byKey[(params.title or ""):lower()]
+    if not (idx and params.color) then return false end
+    view(params.color).open = true
+    go(params.color, idx)
+    refresh()
+    closeOthers(params.color, "garden")
+    return true
 end
 
 -- Folds a section of the index open or shut; value is its first note.
