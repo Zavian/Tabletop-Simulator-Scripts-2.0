@@ -46,7 +46,9 @@ $entryFiles = @(
     "src/modules/player_injector.lua"
     "src/modules/clever_notecard.lua",
     "src/modules/monster_ui.lua",
-    "src/modules/mirror_pin.lua"
+    "src/modules/mirror_pin.lua",
+    "src/modules/npc_stage.lua",
+    "src/modules/cast_book.lua"
 )
 
 Write-ColorOutput green "Bundling files..."
