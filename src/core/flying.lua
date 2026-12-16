@@ -277,9 +277,13 @@ function updateLabel()
     self.UI.setAttribute("rangeLabel", "color", colorToHex(RANGE_COLORS[band] or {1, 1, 1, 1}))
 end
 
+local target = nil
+
 function onUpdate()
     if not ready or not targetGuid then return end
-    local target = getObjectFromGUID(targetGuid)
+    if target == nil or target.isDestroyed() then
+        target = getObjectFromGUID(targetGuid)
+    end
     if not target then
         destroyObject(self)
         return
@@ -292,8 +296,13 @@ function onUpdate()
     local shadowPos = self.getPosition()
     local targetY = shadowPos.y + currentOffset
     local selfPos = target.getPosition()
+    local aligned = math.abs(selfPos.x - shadowPos.x) <= 0.01
+        and math.abs(selfPos.z - shadowPos.z) <= 0.01
+        and math.abs(selfPos.y - targetY) <= 0.01
 
     local isHeld = target.held_by_color ~= nil or self.held_by_color ~= nil
+    -- At rest and lined up is the usual case: skip scanning every player's selection each frame.
+    if not isHeld and aligned and self.resting then return end
     if not isHeld then
         local players = Player.getPlayers()
         for _, p in ipairs(players) do
@@ -314,13 +323,8 @@ function onUpdate()
         target.setPosition({shadowPos.x, targetY, shadowPos.z})
         target.setVelocity({0, 0, 0})
         target.setAngularVelocity({0, 0, 0})
-    else
-        if math.abs(selfPos.x - shadowPos.x) > 0.01 
-            or math.abs(selfPos.z - shadowPos.z) > 0.01 
-            or math.abs(selfPos.y - targetY) > 0.01 
-        then
-            target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
-        end
+    elseif not aligned then
+        target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
     end
 end
 ]]

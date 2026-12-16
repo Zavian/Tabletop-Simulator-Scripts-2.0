@@ -195,6 +195,21 @@ local BAR_WIDTH, BAR_PADDING, BAR_SPACING, BAR_MAX_CELL = 424, 3, 2, 36
 local BAR_CELL_HEIGHT = { hp = 36 }
 local BAR_CELL_HEIGHT_DEFAULT = 30
 
+-- TTS 2.0: getXmlTable() returns {} until a pending setXmlTable() is applied (about a frame),
+-- so back-to-back bar updates read the last table we set instead.
+local lastXmlTable = nil
+
+local function getXml()
+    local t = self.UI.getXmlTable()
+    if #t == 0 and lastXmlTable then return lastXmlTable end
+    return t
+end
+
+local function setXml(t)
+    lastXmlTable = t
+    self.UI.setXmlTable(t)
+end
+
 local function fitBar(grid, amount)
     local cell = math.min(BAR_MAX_CELL, math.floor((BAR_WIDTH - 2 * BAR_PADDING - BAR_SPACING * (amount - 1)) / amount))
     grid.attributes.cellSize = cell .. " " .. (BAR_CELL_HEIGHT[grid.attributes.id] or BAR_CELL_HEIGHT_DEFAULT)
@@ -531,57 +546,23 @@ function setMaxArmor(amount, current_amount, t)
     return t
 end
 
-local function isFilled(prefix, i, imgs)
-    return self.UI.getAttribute(prefix .. i, "image") ~= imgs.empty
+-- Pips are drawn from data. TTS 2.0 returns a UI attribute's old value until the next frame,
+-- so reading pips back from the UI miscounts when two changes land in one frame.
+local function step(kind, maxKey, delta)
+    local value = data[kind] or 0
+    local nextValue = value + delta
+    if nextValue < 0 or nextValue > (data[maxKey] or 0) then return end
+    data[kind] = nextValue
+    local pip = delta < 0 and value or nextValue
+    self.UI.setAttribute(kind .. "_" .. pip, "image", delta < 0 and images[kind].empty or images[kind].filled)
 end
 
-local function setPip(prefix, i, imgs, filled)
-    self.UI.setAttribute(prefix .. i, "image", filled and imgs.filled or imgs.empty)
-end
-
-local function lastFilled(index, prefix, imgs)
-    local children = self.UI.getXmlTable()[index].children
-    for i = #children, 1, -1 do
-        if isFilled(prefix, i, imgs) then return i end
-    end
-end
-
-local function firstEmpty(index, prefix, imgs)
-    local children = self.UI.getXmlTable()[index].children
-    for i = 1, #children do
-        if not isFilled(prefix, i, imgs) then return i end
-    end
-end
-
-function sufferHP()
-    local i = lastFilled(1, "hp_", images.hp)
-    if i then setPip("hp_", i, images.hp, false) data.hp = data.hp - 1 end
-end
-
-function healHP()
-    local i = firstEmpty(1, "hp_", images.hp)
-    if i then setPip("hp_", i, images.hp, true) data.hp = data.hp + 1 end
-end
-
-function sufferStress()
-    local i = lastFilled(2, "stress_", images.stress)
-    if i then setPip("stress_", i, images.stress, false) data.stress = data.stress - 1 end
-end
-
-function healStress()
-    local i = firstEmpty(2, "stress_", images.stress)
-    if i then setPip("stress_", i, images.stress, true) data.stress = data.stress + 1 end
-end
-
-function loseArmor()
-    local i = lastFilled(3, "armor_", images.armor)
-    if i then setPip("armor_", i, images.armor, false) end
-end
-
-function gainArmor()
-    local i = firstEmpty(3, "armor_", images.armor)
-    if i then setPip("armor_", i, images.armor, true) end
-end
+function sufferHP() step("hp", "maxHp", -1) end
+function healHP() step("hp", "maxHp", 1) end
+function sufferStress() step("stress", "maxStress", -1) end
+function healStress() step("stress", "maxStress", 1) end
+function loseArmor() step("armor", "maxArmor", -1) end
+function gainArmor() step("armor", "maxArmor", 1) end
 
 function getHP()
     return data.hp
@@ -661,7 +642,9 @@ function onCollisionEnter(collision_info)
         return
     end
 
+    -- Only a player's drop counts; objects settling on load or pushed by physics have no last_held_by.
     local drop_player = drop.getVar("last_held_by")
+    if not drop_player then return end
     local data = utils.getData(self)
 
     -- CASE 1: No token is saved yet.
@@ -749,7 +732,7 @@ function Injector_setMaxHP(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "hp")  
     grid.children = {}
     fitBar(grid, amount)
@@ -770,7 +753,7 @@ function Injector_setMaxHP(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
     
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_hp = amount, hp = current_amount })
     updateMini()
 end
@@ -785,7 +768,7 @@ function Injector_setMaxStress(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "stress")
     grid.children = {}
     fitBar(grid, amount)    
@@ -806,7 +789,7 @@ function Injector_setMaxStress(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
 
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_stress = amount, stress = current_amount })
     updateMini()
 end
@@ -822,7 +805,7 @@ function Injector_setMaxArmor(amount, player_color, current_amount)
 
     current_amount = tonumber(current_amount) or amount
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "armor_slots")
     grid.children = {}
 
@@ -841,7 +824,7 @@ function Injector_setMaxArmor(amount, player_color, current_amount)
         table.insert(grid.children, { tag = "Image", attributes = attributes })
     end
 
-    self.UI.setXmlTable(xml_table)
+    setXml(xml_table)
     utils.appendData(self, { max_armor = amount, armor = current_amount })
     self.UI.setAttribute("armor_display", "text", current_amount)
     updateMini()
@@ -865,7 +848,7 @@ function Injector_setMaxHope(amount, player_color, current_amount)
         current_amount = amount
     end
 
-    local xml_table = self.UI.getXmlTable()
+    local xml_table = getXml()
     local grid = utils.UI_findElementById(xml_table, "hope")
     if grid then
         grid.children = {}
@@ -887,7 +870,7 @@ function Injector_setMaxHope(amount, player_color, current_amount)
             table.insert(grid.children, { tag = "Image", attributes = attributes })
         end
 
-        self.UI.setXmlTable(xml_table)
+        setXml(xml_table)
     end
 
     utils.appendData(self, { max_hope = amount, hope = current_amount })
@@ -919,31 +902,31 @@ function UI_SetVariable(player_color, variable)
     player_color.showInputDialog("Set " .. Utils.capitalize(variable:gsub("_", " ")),
         function (text, player_color)
             if text == "" or text == nil then 
-                utils.error("Must input something", player_color.color)
+                utils.error("Must input something", player_color)
                 return 
             end
 
             local callback = {
                 ["max_hp"] = function()
-                    Injector_setMaxHP(text, player_color.color)
+                    Injector_setMaxHP(text, player_color)
                 end,
                 ["max_stress"] = function()
-                    Injector_setMaxStress(text, player_color.color)
+                    Injector_setMaxStress(text, player_color)
                 end,
                 ["evasion"] = function()
                     setEvasion(text)
                 end,
                 ["max_armor"] = function()
-                    Injector_setMaxArmor(text, player_color.color)
+                    Injector_setMaxArmor(text, player_color)
                 end,
                 ["max_hope"] = function()
-                    Injector_setMaxHope(text, player_color.color)
+                    Injector_setMaxHope(text, player_color)
                 end, -- Comma fixed here
                 ["first_threshold"] = function()
-                    Injector_setMajorThreshold(text, player_color.color)
+                    Injector_setMajorThreshold(text, player_color)
                 end,
                 ["second_threshold"] = function()
-                    Injector_setSevereThreshold(text, player_color.color)
+                    Injector_setSevereThreshold(text, player_color)
                 end
             }
             
@@ -1131,6 +1114,7 @@ __bundle_register("src.core.promise", function(require, _LOADED, __bundle_regist
 Promise = {}
 
 function Promise.WaitUntilResting(obj, callback_function)
+    if obj == nil then return end
     Wait.condition(
         callback_function or function() end,
         function() -- Condition function
@@ -1291,33 +1275,20 @@ function Utils.printTable(t)
 end
 
 -- Prints an error message to either the Black player (if seated) or to all players
-function Utils.error(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
+-- Sends msg to one player; without a usable color, to the first seated player, else to everyone.
+local function notify(msg, color, rgb)
+    if type(color) ~= "string" then color = Utils.getSeatedPlayers()[1] end
+    if color and Player[color] then
+        Player[color].broadcast(msg, rgb)
+    else
+        broadcastToAll(msg, rgb)
     end
-    Player[color_to_broadcast].broadcast("✘ "..msg, CONFIG.palette.red.rgb)
 end
 
-function Utils.success(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("✔ "..msg, CONFIG.palette.green.rgb)
-end
-
-function Utils.warning(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("" ..msg, CONFIG.palette.yellow.rgb)
-end
-
-function Utils.info(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("🛈 " ..msg, CONFIG.palette.aqua.rgb)
-end
+function Utils.error(msg, color_to_broadcast) notify("✘ " .. msg, color_to_broadcast, CONFIG.palette.red.rgb) end
+function Utils.success(msg, color_to_broadcast) notify("✔ " .. msg, color_to_broadcast, CONFIG.palette.green.rgb) end
+function Utils.warning(msg, color_to_broadcast) notify("" .. msg, color_to_broadcast, CONFIG.palette.yellow.rgb) end
+function Utils.info(msg, color_to_broadcast) notify("🛈 " .. msg, color_to_broadcast, CONFIG.palette.aqua.rgb) end
 
 function Utils.pingObject(player_color, object_guid)
     local obj = getObjectFromGUID(object_guid)
@@ -1326,7 +1297,10 @@ function Utils.pingObject(player_color, object_guid)
     end
 
     local obj_pos = obj.getPosition()
-    Player[player_color].pingTable(obj_pos)
+    -- Pinging for an empty seat raises a null-reference error in TTS.
+    if Player[player_color] and Player[player_color].seated then
+        Player[player_color].pingTable(obj_pos)
+    end
     Utils.HighlightObject(obj, player_color,5)
 end
 
@@ -1498,17 +1472,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     destination_obj.UI.setXml(xml)
 end
 
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
-end
-
 function Utils.HighlightObject(obj, color, duration)
     if not obj or obj.isDestroyed() then return end
     if not color then color = {1,1,0} end
@@ -1627,7 +1590,6 @@ function Utils.useFromBag(bag, obj_function, bag_callback_function, object_tag, 
             index = object_tag and Utils.getIndexObjectWithinByTag(bag, object_tag) or nil,
             callback_function = obj_function
         })
-        if obj_function then obj_function(obj) end -- this is more redundancy than anything else...
         if bag_callback_function then bag_callback_function() end
 
         return obj
@@ -1695,13 +1657,13 @@ local PARAMS = {
 }
 
 TargetedSpawn.caller = self
-TargetedSpawn.targetMarker = null;
+TargetedSpawn.targetMarker = nil
 
 function TargetedSpawn.create(contextText, varName, tagToPull)
     if not varName then varName = "spawnData" end
 
     -- TargetedSpawn.varName = varName
-    TargetedSpawn.targetMarker = null
+    TargetedSpawn.targetMarker = nil
     TargetedSpawn.caller = self
 
     self.addTag(OBJECT_TAGS.targeted_reticle)
@@ -1734,10 +1696,11 @@ function contextMenuFunction(player_color, tagToPull, varName)
     local targetMarker = TargetedSpawn.targetMarker
     local caller = TargetedSpawn.caller
 
-    if (targetMarker ~= null) then
+    -- Clicking again while a reticle is out cancels it.
+    if targetMarker ~= nil and not targetMarker.isDestroyed() then
         destroyObject(targetMarker)
-        utils.error("Cancelled", true)
-        targetMarker = nil
+        TargetedSpawn.targetMarker = nil
+        utils.error("Cancelled", player_color)
         return
     end
 
@@ -1750,6 +1713,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             Player[player_color].clearSelectedObjects()
         end
     })
+    TargetedSpawn.targetMarker = targetMarker
     targetMarker.setName("▶ Place me where you want the object to land. Right click for me to save. Rotation and positions are saved")
     targetMarker.setCustomObject(PARAMS.customObjectParams)
 
@@ -1779,6 +1743,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             }
         )
         destroyObject(targetMarker)
+        TargetedSpawn.targetMarker = nil
         utils.success("Spawn data saved in the GM Notes", player_color)
     end)
 end

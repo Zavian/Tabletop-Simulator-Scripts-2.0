@@ -50,7 +50,6 @@ require("src.data.config")
 -- Laod core modules
 local EventDispatcher = require("src.core.event_dispatcher")
 local utils = require("src.core.utils")
-local updater = require("src.core.updater")
 local promise = require("src.core.promise")
 local movement_measurement = require("src.core.movement_measurement")
 local flying = require("src.core.flying")
@@ -136,8 +135,9 @@ function onObjectLeaveContainer(container, leave_object)
     })
     container.putObject(newObj)
 end
+-- Infinite containers only change through search (drop while searching) or script putObject.
 function tryObjectEnterContainer(container, object)
-    if container == COMPONENTS.npc_commander and not _SEARCHING then
+    if container.hasTag(OBJECT_TAGS.infinite_container) and not _SEARCHING then
         return false
     end
     return true
@@ -187,6 +187,10 @@ function resetFlyButton(obj, color)
     flying.resetFlyButton(obj, color)
 end
 
+-- Same actions as the Fly Up / Fly Down context menu, callable from other scripts and tests.
+function flyUp(params) flying.flyUp(params.obj, params.color) end
+function flyDown(params) flying.flyDown(params.obj, params.color) end
+
 function initializeTableComponents()
     -- Here we initialize all the table items such as the npc commander or the player trackers
     local npc_commander = utils.getObjectByTag(OBJECT_TAGS.npc_commander)
@@ -195,16 +199,21 @@ function initializeTableComponents()
     end
 end
 
+-- One listener per event, object and function: an object subscribes again every time its script
+-- reloads. The object is looked up when the event fires, so a reloaded one is still reached.
+local subscribed = {}
+
 function event_subscribe(params)
     local eventName = params.eventName
     local guid = params.guid
     local functionName = params.functionName
-    local object = getObjectFromGUID(guid)
-    if object ~= nil then
-        EventDispatcher.subscribe(eventName, function(...)
-            object.call(functionName, {...})
-        end)
-    end
+    local key = eventName .. "|" .. guid .. "|" .. functionName
+    if subscribed[key] or getObjectFromGUID(guid) == nil then return end
+    subscribed[key] = true
+    EventDispatcher.subscribe(eventName, function(...)
+        local object = getObjectFromGUID(guid)
+        if object ~= nil then object.call(functionName, {...}) end
+    end)
 end
 
 function event_broadcast(params)
@@ -2353,7 +2362,11 @@ function BoardMirror.onRotate(obj)
 end
 
 function BoardMirror.onDestroy(obj)
-    if state == nil or isGhost(obj) then return end
+    if state == nil then return end
+    -- While a table closes, TTS tears objects down before this runs and reading
+    -- their tags raises a null-reference error; there is nothing to clean up then.
+    local readable, ghost = pcall(isGhost, obj)
+    if not readable or ghost then return end
     -- Some objects have no GUID (TTS destroys them too when a table closes).
     local guid = obj.getGUID()
     if guid == nil then return end
@@ -2747,33 +2760,20 @@ function Utils.printTable(t)
 end
 
 -- Prints an error message to either the Black player (if seated) or to all players
-function Utils.error(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
+-- Sends msg to one player; without a usable color, to the first seated player, else to everyone.
+local function notify(msg, color, rgb)
+    if type(color) ~= "string" then color = Utils.getSeatedPlayers()[1] end
+    if color and Player[color] then
+        Player[color].broadcast(msg, rgb)
+    else
+        broadcastToAll(msg, rgb)
     end
-    Player[color_to_broadcast].broadcast("✘ "..msg, CONFIG.palette.red.rgb)
 end
 
-function Utils.success(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("✔ "..msg, CONFIG.palette.green.rgb)
-end
-
-function Utils.warning(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("" ..msg, CONFIG.palette.yellow.rgb)
-end
-
-function Utils.info(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("🛈 " ..msg, CONFIG.palette.aqua.rgb)
-end
+function Utils.error(msg, color_to_broadcast) notify("✘ " .. msg, color_to_broadcast, CONFIG.palette.red.rgb) end
+function Utils.success(msg, color_to_broadcast) notify("✔ " .. msg, color_to_broadcast, CONFIG.palette.green.rgb) end
+function Utils.warning(msg, color_to_broadcast) notify("" .. msg, color_to_broadcast, CONFIG.palette.yellow.rgb) end
+function Utils.info(msg, color_to_broadcast) notify("🛈 " .. msg, color_to_broadcast, CONFIG.palette.aqua.rgb) end
 
 function Utils.pingObject(player_color, object_guid)
     local obj = getObjectFromGUID(object_guid)
@@ -2782,7 +2782,10 @@ function Utils.pingObject(player_color, object_guid)
     end
 
     local obj_pos = obj.getPosition()
-    Player[player_color].pingTable(obj_pos)
+    -- Pinging for an empty seat raises a null-reference error in TTS.
+    if Player[player_color] and Player[player_color].seated then
+        Player[player_color].pingTable(obj_pos)
+    end
     Utils.HighlightObject(obj, player_color,5)
 end
 
@@ -2954,17 +2957,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     destination_obj.UI.setXml(xml)
 end
 
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
-end
-
 function Utils.HighlightObject(obj, color, duration)
     if not obj or obj.isDestroyed() then return end
     if not color then color = {1,1,0} end
@@ -3083,7 +3075,6 @@ function Utils.useFromBag(bag, obj_function, bag_callback_function, object_tag, 
             index = object_tag and Utils.getIndexObjectWithinByTag(bag, object_tag) or nil,
             callback_function = obj_function
         })
-        if obj_function then obj_function(obj) end -- this is more redundancy than anything else...
         if bag_callback_function then bag_callback_function() end
 
         return obj
@@ -3151,13 +3142,13 @@ local PARAMS = {
 }
 
 TargetedSpawn.caller = self
-TargetedSpawn.targetMarker = null;
+TargetedSpawn.targetMarker = nil
 
 function TargetedSpawn.create(contextText, varName, tagToPull)
     if not varName then varName = "spawnData" end
 
     -- TargetedSpawn.varName = varName
-    TargetedSpawn.targetMarker = null
+    TargetedSpawn.targetMarker = nil
     TargetedSpawn.caller = self
 
     self.addTag(OBJECT_TAGS.targeted_reticle)
@@ -3190,10 +3181,11 @@ function contextMenuFunction(player_color, tagToPull, varName)
     local targetMarker = TargetedSpawn.targetMarker
     local caller = TargetedSpawn.caller
 
-    if (targetMarker ~= null) then
+    -- Clicking again while a reticle is out cancels it.
+    if targetMarker ~= nil and not targetMarker.isDestroyed() then
         destroyObject(targetMarker)
-        utils.error("Cancelled", true)
-        targetMarker = nil
+        TargetedSpawn.targetMarker = nil
+        utils.error("Cancelled", player_color)
         return
     end
 
@@ -3206,6 +3198,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             Player[player_color].clearSelectedObjects()
         end
     })
+    TargetedSpawn.targetMarker = targetMarker
     targetMarker.setName("▶ Place me where you want the object to land. Right click for me to save. Rotation and positions are saved")
     targetMarker.setCustomObject(PARAMS.customObjectParams)
 
@@ -3235,6 +3228,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             }
         )
         destroyObject(targetMarker)
+        TargetedSpawn.targetMarker = nil
         utils.success("Spawn data saved in the GM Notes", player_color)
     end)
 end
@@ -3521,9 +3515,13 @@ function updateLabel()
     self.UI.setAttribute("rangeLabel", "color", colorToHex(RANGE_COLORS[band] or {1, 1, 1, 1}))
 end
 
+local target = nil
+
 function onUpdate()
     if not ready or not targetGuid then return end
-    local target = getObjectFromGUID(targetGuid)
+    if target == nil or target.isDestroyed() then
+        target = getObjectFromGUID(targetGuid)
+    end
     if not target then
         destroyObject(self)
         return
@@ -3536,8 +3534,13 @@ function onUpdate()
     local shadowPos = self.getPosition()
     local targetY = shadowPos.y + currentOffset
     local selfPos = target.getPosition()
+    local aligned = math.abs(selfPos.x - shadowPos.x) <= 0.01
+        and math.abs(selfPos.z - shadowPos.z) <= 0.01
+        and math.abs(selfPos.y - targetY) <= 0.01
 
     local isHeld = target.held_by_color ~= nil or self.held_by_color ~= nil
+    -- At rest and lined up is the usual case: skip scanning every player's selection each frame.
+    if not isHeld and aligned and self.resting then return end
     if not isHeld then
         local players = Player.getPlayers()
         for _, p in ipairs(players) do
@@ -3558,13 +3561,8 @@ function onUpdate()
         target.setPosition({shadowPos.x, targetY, shadowPos.z})
         target.setVelocity({0, 0, 0})
         target.setAngularVelocity({0, 0, 0})
-    else
-        if math.abs(selfPos.x - shadowPos.x) > 0.01 
-            or math.abs(selfPos.z - shadowPos.z) > 0.01 
-            or math.abs(selfPos.y - targetY) > 0.01 
-        then
-            target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
-        end
+    elseif not aligned then
+        target.setPositionSmooth({shadowPos.x, targetY, shadowPos.z}, false, false)
     end
 end
 ]]
@@ -3670,8 +3668,14 @@ move_token = nil
 MovementMeasurement.measuring = { }
 MovementMeasurement.timers = {}
 
-local ENABLE_AUTO_SNAP = (SAVED_DATA.PLAYER[player_color] and SAVED_DATA.PLAYER[player_color].autoSnap ~= nil) or true
 local SNAP_THRESHOLD = 10
+
+-- Auto snap is a per-player setting kept in SAVED_DATA (saved by Global's onSave).
+-- It is on unless that player turned it off.
+function MovementMeasurement.autoSnapOn(player_color)
+    local prefs = SAVED_DATA.PLAYER[player_color]
+    return not (prefs and prefs.autoSnap == false)
+end
 
 local MEASUREMENT_TIMEOUT = 5
 
@@ -3692,17 +3696,14 @@ function MovementMeasurement.create(target)
 
     target.addContextMenuItem("Toggle auto snap",
     function(player_color)
-        ENABLE_AUTO_SNAP = not ENABLE_AUTO_SNAP
-        if ENABLE_AUTO_SNAP then
+        local on = not MovementMeasurement.autoSnapOn(player_color)
+        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
+        SAVED_DATA.PLAYER[player_color].autoSnap = on
+        if on then
             Utils.success("Auto snap enabled", player_color)
         else
             Utils.error("Auto snap disabled", player_color)
         end
-
-        -- TODO: Implement the global save function
-        -- Utils.updateGlobalSave({player_color .. ".autoSnap", ENABLE_AUTO_SNAP})
-        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
-        SAVED_DATA.PLAYER[player_color].autoSnap = ENABLE_AUTO_SNAP
     end)
 end
 
@@ -3801,12 +3802,7 @@ function MovementMeasurement.createMoveToken(my_token, player_color, show_only_t
 
     move_token.getComponent("BoxCollider").set("enabled",false)
 
-    if not ENABLE_AUTO_SNAP then
-        SNAP_THRESHOLD = math.huge
-    end
-
-
-    move_token.setVar("snapThreshold", SNAP_THRESHOLD)
+    move_token.setVar("snapThreshold", MovementMeasurement.autoSnapOn(player_color) and SNAP_THRESHOLD or math.huge)
 
     if show_only_to_player then
         move_token.setInvisibleTo(utils.hideFromAllButPlayer(player_color))
@@ -3850,7 +3846,6 @@ function onLoad()
     measuredObject = self.getVar("measuredObject")
     snapThreshold = self.getVar("snapThreshold") or 5
     drawCircles("far")
-    currentRange = "far"
 end
 
 function onUpdate()
@@ -3877,16 +3872,12 @@ function onUpdate()
         snappingEnabled = true
     end
 
-    if mDistance <= 8.9 then 
-        self.editButton({index = 0, label = "Very\nClose"})
-        self.setColorTint(ranges.veryClose.color)
-    elseif mDistance > 8.9 and mDistance <= 17.7 then
-        self.editButton({index = 0, label = "Close"})
-        self.setColorTint(ranges.close.color)
-    elseif mDistance > 17.7 then
-        self.editButton({index = 0, label = "Far"})
-        self.setColorTint(ranges.far.color)
-    end
+    -- Repaint only when the band changes: editButton and setColorTint every frame cost frame time.
+    local range = mDistance <= 8.9 and "veryClose" or (mDistance <= 17.7 and "close" or "far")
+    if range == currentRange then return end
+    currentRange = range
+    self.editButton({index = 0, label = ({veryClose = "Very\nClose", close = "Close", far = "Far"})[range]})
+    self.setColorTint(ranges[range].color)
 end
 
 function drawCircles(maxRange)
@@ -3947,6 +3938,7 @@ __bundle_register("src.core.promise", function(require, _LOADED, __bundle_regist
 Promise = {}
 
 function Promise.WaitUntilResting(obj, callback_function)
+    if obj == nil then return end
     Wait.condition(
         callback_function or function() end,
         function() -- Condition function
@@ -3970,52 +3962,6 @@ function Promise.WaitTime(time, callback_function)
 end
 
 return Promise
-end)
-__bundle_register("src.core.updater", function(require, _LOADED, __bundle_register, __bundle_modules)
-require("src.core.utils")
-
-Updater = {}
-
-local currentVersion = "2.0.0" -- This version is hardcoded in the script
-
-function Updater.checkForUpdates()
-    WebRequest.get(versionCheckURL, function(request)
-        if request.is_done and request.is_success then
-            local latestVersion = request.text
-            -- Trim whitespace or other characters from the response
-            latestVersion = latestVersion:match("^%s*(.-)%s*$")
-
-            if latestVersion ~= currentVersion then
-                -- UPDATE AVAILABLE! Broadcast an event with the data.
-                -- Don't create UI here. Just announce the news.
-                print("Update found: " .. latestVersion)
-                Global.call("EventDispatcher.broadcast", {
-                    eventName = "updateAvailable",
-                    versionInfo = {
-                        current = currentVersion,
-                        latest = latestVersion
-                    }
-                })
-            else
-                -- System is up-to-date.
-                print("System is up to date.")
-                Global.call("EventDispatcher.broadcast", {eventName = "systemUpToDate"})
-            end
-        else
-            -- FAILED TO CHECK! Broadcast a different event.
-            Global.call("EventDispatcher.broadcast", {
-                eventName = "updateCheckFailed",
-                error = request.error
-            })
-        end
-    end)
-end
-
-function Updater.getCurrentVersion()
-    return currentVersion
-end
-
-return Updater
 end)
 __bundle_register("src.core.event_dispatcher", function(require, _LOADED, __bundle_register, __bundle_modules)
 require("src.core.utils")

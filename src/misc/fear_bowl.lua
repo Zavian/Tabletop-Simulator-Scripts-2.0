@@ -16,6 +16,7 @@ validCountItemList = {
 
 local labelPos = "0 0.04 -2.5"
 local labelRot = "0 180 0"
+local lastCount = nil -- last count shown, so the label is only rewritten when it changes
 
 --END OF CODE TO EDIT
 
@@ -122,34 +123,32 @@ end
 function loadSave()
     local json = self.getGMNotes()
     if json ~= "" then
-        local data = JSON.decode(json)
-        labelPos = data.labelPos
-        labelRot = data.labelRot
+        local data = JSON.decode(json) or {}
+        labelPos = data.labelPos or labelPos
+        labelRot = data.labelRot or labelRot
         -- self.editButton({index=0, position=createVector(labelPos), rotation=createVector(labelRot)})
     end
 end
 
+-- Keeps the other GM-note fields (add_bag, remove_bag): the +/- buttons need them.
 function updateGMNote()
-    local json = {
-        labelPos = labelPos,
-        labelRot = labelRot
-    }
+    local json = {}
+    if self.getGMNotes() ~= "" then json = JSON.decode(self.getGMNotes()) or {} end
+    json.labelPos = labelPos
+    json.labelRot = labelRot
     self.setGMNotes(JSON.encode(json))
 end
 
-function isValidVector(str)
-    local x = str:sub(1, str:find(" ")-1)
-    local y = str:sub(str:find(" ")+1, str:find(" ", str:find(" ")+1)-1)
-    local z = str:sub(str:find(" ", str:find(" ")+1)+1)
-    return x ~= "" and y ~= "" and z ~= ""
+-- "x y z" -> {x, y, z}; nil unless the text is exactly three numbers.
+function createVector(str)
+    local x, y, z = tostring(str or ""):match("^%s*(%S+)%s+(%S+)%s+(%S+)%s*$")
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if x and y and z then return {x, y, z} end
+    return nil
 end
 
-function createVector(str)
-    return { 
-        tonumber(str:sub(1, str:find(" ")-1)), 
-        tonumber(str:sub(str:find(" ")+1, str:find(" ", str:find(" ")+1)-1)), 
-        tonumber(str:sub(str:find(" ", str:find(" ")+1)+1))
-    }
+function isValidVector(str)
+    return createVector(str) ~= nil
 end
 
 --Activated once per second, counts items in bowls
@@ -175,7 +174,9 @@ function countItems()
             end
         end
     end
-    --Updates the number display
+    --Updates the number display, only when it changed: each change is sent to every player
+    if totalValue == lastCount then return end
+    lastCount = totalValue
     self.editButton({index=0, label=totalValue})
     self.setName("[F21D1D]Fear[-]: "..totalValue)
 end

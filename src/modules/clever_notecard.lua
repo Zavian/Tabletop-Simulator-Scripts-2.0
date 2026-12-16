@@ -15,7 +15,8 @@ function onload()
     utils.setXML()
     self.setTags({OBJECT_TAGS.clever_notecard})
 
-    setData()
+    -- TTS 2.0 applies setXml a frame later; attributes set before that are lost.
+    Wait.frames(setData, 2)
     local data = {
         click_function = "parse",
         function_owner = self,

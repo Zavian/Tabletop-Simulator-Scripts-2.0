@@ -12,12 +12,20 @@ local event = require("src.core.events")
 
 local state = nil
 local ready = false
-local lastAng = -1
-local frame = 0
+local lastAng = -1      -- -1 forces a full resend (set after any UI rebuild)
+local sentAttr = {}     -- last attribute string sent per panel id
+-- Random phase so every token doesn't re-layout its panel on the same frame.
+local frame = math.random(0, 7)
+-- Camera yaw is snapped to this many degrees: each panel update re-lays out the whole panel.
+local PIVOT_STEP = 5
+local seenRot = nil     -- yaw at the previous check; panels re-align once it stops changing
 local IM_BOSS = false
 local _visible = true
 
 local _myPosition = nil
+-- Condition states as last set. TTS 2.0 returns a UI attribute's old value until the next frame,
+-- so conditions are tracked here instead of read back from the panel.
+local conditions = {}
 
 local data={
     name = "Monster",
@@ -56,35 +64,42 @@ function updateSave()
     utils.updateSave(self, data)
 end
 
+-- setAttributes re-lays out the whole panel, so only send values that changed.
+local function sendAttr(id, attr, value, force)
+    if force or sentAttr[id] ~= value then
+        sentAttr[id] = value
+        self.UI.setAttributes(id, { [attr] = value })
+    end
+end
+
 function alignPivot()
     local p = Player["Black"]
     if (p) then
         local pRot = p.getPointerRotation()
-        if (pRot ~=nil and (pRot ~=lastAng or self.isSmoothMoving())) then
+        if pRot == nil then return end
+        pRot = math.floor(pRot / PIVOT_STEP + 0.5) * PIVOT_STEP
+        local force = (lastAng == -1)
+        -- Camera still turning: wait until it settles (TTS 2.0 panel re-layout is costly).
+        if not force and pRot ~= seenRot then
+            seenRot = pRot
+            return
+        end
+        if (pRot ~= lastAng or self.isSmoothMoving()) then
             lastAng = pRot
             local rot = self.getRotation()
-            local ang = Vector(-rot.x, -rot.z, rot.y-pRot+180)
             local scale = self.getScale()
-            
+
             if( not data.height or data.height < 0 ) then
                 if (self.hasTag(OBJECT_TAGS.monster_token)) then
                     data.height = 200
-                else 
+                else
                     data.height = 250
                 end
             end
-    
-            self.UI.setAttributes("scale", {
-                scale=1/scale.x.." "..1/scale.z.." "..1/scale.y
-            })
-            self.UI.setAttributes("pivot", {
-                rotation=ang.x.." "..ang.y.." "..ang.z
-            })
 
-
-            self.UI.setAttributes("height", {
-                position="0 0 "..tostring(-data.height)
-            })
+            sendAttr("scale", "scale", 1/scale.x.." "..1/scale.z.." "..1/scale.y, force)
+            sendAttr("pivot", "rotation", string.format("%.0f %.0f %.0f", -rot.x, -rot.z, rot.y - pRot + 180), force)
+            sendAttr("height", "position", "0 0 "..tostring(-data.height), force)
         end
     end
 end
@@ -260,6 +275,10 @@ function onload(saved_data)
     if (saved_data ~= "") then
         data = JSON.decode(saved_data)
     end
+    -- Conditions and hidden state are saved, so a reload keeps them (hidden monsters stay hidden).
+    conditions = data.conditions or {}
+    data.conditions = conditions
+    _visible = not data.hidden
 
     local z_pos = 0.7
 
@@ -306,6 +325,7 @@ function onload(saved_data)
         lastAng = -1
         alignPivot()
         Global.call("initializeFlying", {guid = self.getGUID()})
+        if data.hidden then setVisible({visible = false}) end
     end, 0.75)
 end
 
@@ -316,6 +336,12 @@ function _init(params)
     end
 
     local json = params.data
+
+    -- A fresh spawn starts visible with no conditions, whatever the bag template saved.
+    conditions = {}
+    data.conditions = conditions
+    data.hidden = nil
+    _visible = true
 
     if json.image then
         self.setCustomObject(
@@ -453,7 +479,7 @@ local function conditionsRowXml(plateHeight)
     local out = {}
     for _, id in ipairs(CONDITION_ORDER) do
         local gmOnly = id == "hidden" and ' visibility="Black"' or ''
-        out[#out + 1] = '<Panel id="' .. id .. '" active="false" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
+        out[#out + 1] = '<Panel id="' .. id .. '" active="' .. (conditions[id] == "true" and "true" or "false") .. '" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
             .. '<Image image="' .. conditionIcon(id) .. '" color="#05060A" preserveAspect="true" />'
             .. '<Panel padding="3"><Image image="' .. conditionIcon(id) .. '" preserveAspect="true" /></Panel></Panel>'
     end
@@ -515,15 +541,10 @@ end
 
 -- Max HP / stress changed: the pip grid size changes, so the whole panel is rebuilt.
 function rebuildUI()
-    local active = {}
-    for _, id in ipairs({"restrained", "vulnerable", "stressed", "bloodied", "hidden"}) do
-        active[id] = self.UI.getAttribute(id, "active")
-    end
+    -- Active conditions are written into the XML itself: attributes set right after setXml
+    -- can land before the new XML applies and be lost.
     self.UI.setXml(mainXml() .. conditionsXml())
     Wait.frames(function()
-        for id, value in pairs(active) do
-            if value == "true" then toggleCondition(id, "true") end
-        end
         lastAng = -1
         alignPivot()
     end, 10)
@@ -554,6 +575,7 @@ function setupDMUI()
     self.addContextMenuItem("Set Name", function(player_color)
         if player_color ~= "Black" then
             utils.error("You must be GM to set names.", player_color)
+            return
         end
         Player["Black"].showInputDialog("Set Name", data.name,
             function (text, player_color)
@@ -606,19 +628,21 @@ end
 function toggleCondition(conditionName, state)
     local conditionState = state
     if (conditionState == nil) then
-        conditionState = self.UI.getAttribute(conditionName, "active") == "true" and "false" or "true"
+        conditionState = conditions[conditionName] == "true" and "false" or "true"
     end
 
+    conditions[conditionName] = conditionState
+    data.conditions = conditions
+    updateSave()
     self.UI.setAttribute(conditionName, "active", conditionState)
 end
 
 function setHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "true")
-
+    toggleCondition("hidden", "true")
 end
 
 function clearHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "false")
+    toggleCondition("hidden", "false")
 end
 
 function hasScriptingTags(obj)
@@ -652,6 +676,8 @@ end
 
 function setVisible(params)
     _visible = params.visible
+    data.hidden = not _visible or nil
+    updateSave()
 
     local c = self.getColorTint()
     if not _visible then

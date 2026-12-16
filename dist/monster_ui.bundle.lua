@@ -56,12 +56,20 @@ local event = require("src.core.events")
 
 local state = nil
 local ready = false
-local lastAng = -1
-local frame = 0
+local lastAng = -1      -- -1 forces a full resend (set after any UI rebuild)
+local sentAttr = {}     -- last attribute string sent per panel id
+-- Random phase so every token doesn't re-layout its panel on the same frame.
+local frame = math.random(0, 7)
+-- Camera yaw is snapped to this many degrees: each panel update re-lays out the whole panel.
+local PIVOT_STEP = 5
+local seenRot = nil     -- yaw at the previous check; panels re-align once it stops changing
 local IM_BOSS = false
 local _visible = true
 
 local _myPosition = nil
+-- Condition states as last set. TTS 2.0 returns a UI attribute's old value until the next frame,
+-- so conditions are tracked here instead of read back from the panel.
+local conditions = {}
 
 local data={
     name = "Monster",
@@ -100,35 +108,42 @@ function updateSave()
     utils.updateSave(self, data)
 end
 
+-- setAttributes re-lays out the whole panel, so only send values that changed.
+local function sendAttr(id, attr, value, force)
+    if force or sentAttr[id] ~= value then
+        sentAttr[id] = value
+        self.UI.setAttributes(id, { [attr] = value })
+    end
+end
+
 function alignPivot()
     local p = Player["Black"]
     if (p) then
         local pRot = p.getPointerRotation()
-        if (pRot ~=nil and (pRot ~=lastAng or self.isSmoothMoving())) then
+        if pRot == nil then return end
+        pRot = math.floor(pRot / PIVOT_STEP + 0.5) * PIVOT_STEP
+        local force = (lastAng == -1)
+        -- Camera still turning: wait until it settles (TTS 2.0 panel re-layout is costly).
+        if not force and pRot ~= seenRot then
+            seenRot = pRot
+            return
+        end
+        if (pRot ~= lastAng or self.isSmoothMoving()) then
             lastAng = pRot
             local rot = self.getRotation()
-            local ang = Vector(-rot.x, -rot.z, rot.y-pRot+180)
             local scale = self.getScale()
-            
+
             if( not data.height or data.height < 0 ) then
                 if (self.hasTag(OBJECT_TAGS.monster_token)) then
                     data.height = 200
-                else 
+                else
                     data.height = 250
                 end
             end
-    
-            self.UI.setAttributes("scale", {
-                scale=1/scale.x.." "..1/scale.z.." "..1/scale.y
-            })
-            self.UI.setAttributes("pivot", {
-                rotation=ang.x.." "..ang.y.." "..ang.z
-            })
 
-
-            self.UI.setAttributes("height", {
-                position="0 0 "..tostring(-data.height)
-            })
+            sendAttr("scale", "scale", 1/scale.x.." "..1/scale.z.." "..1/scale.y, force)
+            sendAttr("pivot", "rotation", string.format("%.0f %.0f %.0f", -rot.x, -rot.z, rot.y - pRot + 180), force)
+            sendAttr("height", "position", "0 0 "..tostring(-data.height), force)
         end
     end
 end
@@ -304,6 +319,10 @@ function onload(saved_data)
     if (saved_data ~= "") then
         data = JSON.decode(saved_data)
     end
+    -- Conditions and hidden state are saved, so a reload keeps them (hidden monsters stay hidden).
+    conditions = data.conditions or {}
+    data.conditions = conditions
+    _visible = not data.hidden
 
     local z_pos = 0.7
 
@@ -350,6 +369,7 @@ function onload(saved_data)
         lastAng = -1
         alignPivot()
         Global.call("initializeFlying", {guid = self.getGUID()})
+        if data.hidden then setVisible({visible = false}) end
     end, 0.75)
 end
 
@@ -360,6 +380,12 @@ function _init(params)
     end
 
     local json = params.data
+
+    -- A fresh spawn starts visible with no conditions, whatever the bag template saved.
+    conditions = {}
+    data.conditions = conditions
+    data.hidden = nil
+    _visible = true
 
     if json.image then
         self.setCustomObject(
@@ -497,7 +523,7 @@ local function conditionsRowXml(plateHeight)
     local out = {}
     for _, id in ipairs(CONDITION_ORDER) do
         local gmOnly = id == "hidden" and ' visibility="Black"' or ''
-        out[#out + 1] = '<Panel id="' .. id .. '" active="false" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
+        out[#out + 1] = '<Panel id="' .. id .. '" active="' .. (conditions[id] == "true" and "true" or "false") .. '" preferredWidth="' .. CONDITION_SIZE .. '" preferredHeight="' .. CONDITION_SIZE .. '"' .. gmOnly .. '>'
             .. '<Image image="' .. conditionIcon(id) .. '" color="#05060A" preserveAspect="true" />'
             .. '<Panel padding="3"><Image image="' .. conditionIcon(id) .. '" preserveAspect="true" /></Panel></Panel>'
     end
@@ -559,15 +585,10 @@ end
 
 -- Max HP / stress changed: the pip grid size changes, so the whole panel is rebuilt.
 function rebuildUI()
-    local active = {}
-    for _, id in ipairs({"restrained", "vulnerable", "stressed", "bloodied", "hidden"}) do
-        active[id] = self.UI.getAttribute(id, "active")
-    end
+    -- Active conditions are written into the XML itself: attributes set right after setXml
+    -- can land before the new XML applies and be lost.
     self.UI.setXml(mainXml() .. conditionsXml())
     Wait.frames(function()
-        for id, value in pairs(active) do
-            if value == "true" then toggleCondition(id, "true") end
-        end
         lastAng = -1
         alignPivot()
     end, 10)
@@ -598,6 +619,7 @@ function setupDMUI()
     self.addContextMenuItem("Set Name", function(player_color)
         if player_color ~= "Black" then
             utils.error("You must be GM to set names.", player_color)
+            return
         end
         Player["Black"].showInputDialog("Set Name", data.name,
             function (text, player_color)
@@ -650,19 +672,21 @@ end
 function toggleCondition(conditionName, state)
     local conditionState = state
     if (conditionState == nil) then
-        conditionState = self.UI.getAttribute(conditionName, "active") == "true" and "false" or "true"
+        conditionState = conditions[conditionName] == "true" and "false" or "true"
     end
 
+    conditions[conditionName] = conditionState
+    data.conditions = conditions
+    updateSave()
     self.UI.setAttribute(conditionName, "active", conditionState)
 end
 
 function setHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "true")
-
+    toggleCondition("hidden", "true")
 end
 
 function clearHiddenCondition()
-    self.UI.setAttribute("hidden", "active", "false")
+    toggleCondition("hidden", "false")
 end
 
 function hasScriptingTags(obj)
@@ -696,6 +720,8 @@ end
 
 function setVisible(params)
     _visible = params.visible
+    data.hidden = not _visible or nil
+    updateSave()
 
     local c = self.getColorTint()
     if not _visible then
@@ -766,6 +792,7 @@ __bundle_register("src.core.promise", function(require, _LOADED, __bundle_regist
 Promise = {}
 
 function Promise.WaitUntilResting(obj, callback_function)
+    if obj == nil then return end
     Wait.condition(
         callback_function or function() end,
         function() -- Condition function
@@ -926,33 +953,20 @@ function Utils.printTable(t)
 end
 
 -- Prints an error message to either the Black player (if seated) or to all players
-function Utils.error(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
+-- Sends msg to one player; without a usable color, to the first seated player, else to everyone.
+local function notify(msg, color, rgb)
+    if type(color) ~= "string" then color = Utils.getSeatedPlayers()[1] end
+    if color and Player[color] then
+        Player[color].broadcast(msg, rgb)
+    else
+        broadcastToAll(msg, rgb)
     end
-    Player[color_to_broadcast].broadcast("✘ "..msg, CONFIG.palette.red.rgb)
 end
 
-function Utils.success(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("✔ "..msg, CONFIG.palette.green.rgb)
-end
-
-function Utils.warning(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("" ..msg, CONFIG.palette.yellow.rgb)
-end
-
-function Utils.info(msg, color_to_broadcast)
-    if not color_to_broadcast then
-        color_to_broadcast = Utils.getSeatedPlayers()[1]
-    end
-    Player[color_to_broadcast].broadcast("🛈 " ..msg, CONFIG.palette.aqua.rgb)
-end
+function Utils.error(msg, color_to_broadcast) notify("✘ " .. msg, color_to_broadcast, CONFIG.palette.red.rgb) end
+function Utils.success(msg, color_to_broadcast) notify("✔ " .. msg, color_to_broadcast, CONFIG.palette.green.rgb) end
+function Utils.warning(msg, color_to_broadcast) notify("" .. msg, color_to_broadcast, CONFIG.palette.yellow.rgb) end
+function Utils.info(msg, color_to_broadcast) notify("🛈 " .. msg, color_to_broadcast, CONFIG.palette.aqua.rgb) end
 
 function Utils.pingObject(player_color, object_guid)
     local obj = getObjectFromGUID(object_guid)
@@ -961,7 +975,10 @@ function Utils.pingObject(player_color, object_guid)
     end
 
     local obj_pos = obj.getPosition()
-    Player[player_color].pingTable(obj_pos)
+    -- Pinging for an empty seat raises a null-reference error in TTS.
+    if Player[player_color] and Player[player_color].seated then
+        Player[player_color].pingTable(obj_pos)
+    end
     Utils.HighlightObject(obj, player_color,5)
 end
 
@@ -1133,17 +1150,6 @@ function Utils.setXML(source_xml_obj, destination_obj)
     destination_obj.UI.setXml(xml)
 end
 
--- Load Lua script from self
-function Utils.setLuaScript(source_lua_obj, destination_obj)
-    
-    if not source_lua_obj then source_lua_obj = self end
-    if not destination_obj then destination_obj = self end
-
-    local script = source_lua_obj.getLuaScript()
-    local lua = script:sub(script:find("StartLua")+8, script:find("StopLua")-1)
-    destination_obj.setLuaScript(lua)
-end
-
 function Utils.HighlightObject(obj, color, duration)
     if not obj or obj.isDestroyed() then return end
     if not color then color = {1,1,0} end
@@ -1262,7 +1268,6 @@ function Utils.useFromBag(bag, obj_function, bag_callback_function, object_tag, 
             index = object_tag and Utils.getIndexObjectWithinByTag(bag, object_tag) or nil,
             callback_function = obj_function
         })
-        if obj_function then obj_function(obj) end -- this is more redundancy than anything else...
         if bag_callback_function then bag_callback_function() end
 
         return obj
@@ -1330,13 +1335,13 @@ local PARAMS = {
 }
 
 TargetedSpawn.caller = self
-TargetedSpawn.targetMarker = null;
+TargetedSpawn.targetMarker = nil
 
 function TargetedSpawn.create(contextText, varName, tagToPull)
     if not varName then varName = "spawnData" end
 
     -- TargetedSpawn.varName = varName
-    TargetedSpawn.targetMarker = null
+    TargetedSpawn.targetMarker = nil
     TargetedSpawn.caller = self
 
     self.addTag(OBJECT_TAGS.targeted_reticle)
@@ -1369,10 +1374,11 @@ function contextMenuFunction(player_color, tagToPull, varName)
     local targetMarker = TargetedSpawn.targetMarker
     local caller = TargetedSpawn.caller
 
-    if (targetMarker ~= null) then
+    -- Clicking again while a reticle is out cancels it.
+    if targetMarker ~= nil and not targetMarker.isDestroyed() then
         destroyObject(targetMarker)
-        utils.error("Cancelled", true)
-        targetMarker = nil
+        TargetedSpawn.targetMarker = nil
+        utils.error("Cancelled", player_color)
         return
     end
 
@@ -1385,6 +1391,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             Player[player_color].clearSelectedObjects()
         end
     })
+    TargetedSpawn.targetMarker = targetMarker
     targetMarker.setName("▶ Place me where you want the object to land. Right click for me to save. Rotation and positions are saved")
     targetMarker.setCustomObject(PARAMS.customObjectParams)
 
@@ -1414,6 +1421,7 @@ function contextMenuFunction(player_color, tagToPull, varName)
             }
         )
         destroyObject(targetMarker)
+        TargetedSpawn.targetMarker = nil
         utils.success("Spawn data saved in the GM Notes", player_color)
     end)
 end

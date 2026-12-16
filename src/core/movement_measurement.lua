@@ -8,8 +8,14 @@ move_token = nil
 MovementMeasurement.measuring = { }
 MovementMeasurement.timers = {}
 
-local ENABLE_AUTO_SNAP = (SAVED_DATA.PLAYER[player_color] and SAVED_DATA.PLAYER[player_color].autoSnap ~= nil) or true
 local SNAP_THRESHOLD = 10
+
+-- Auto snap is a per-player setting kept in SAVED_DATA (saved by Global's onSave).
+-- It is on unless that player turned it off.
+function MovementMeasurement.autoSnapOn(player_color)
+    local prefs = SAVED_DATA.PLAYER[player_color]
+    return not (prefs and prefs.autoSnap == false)
+end
 
 local MEASUREMENT_TIMEOUT = 5
 
@@ -30,17 +36,14 @@ function MovementMeasurement.create(target)
 
     target.addContextMenuItem("Toggle auto snap",
     function(player_color)
-        ENABLE_AUTO_SNAP = not ENABLE_AUTO_SNAP
-        if ENABLE_AUTO_SNAP then
+        local on = not MovementMeasurement.autoSnapOn(player_color)
+        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
+        SAVED_DATA.PLAYER[player_color].autoSnap = on
+        if on then
             Utils.success("Auto snap enabled", player_color)
         else
             Utils.error("Auto snap disabled", player_color)
         end
-
-        -- TODO: Implement the global save function
-        -- Utils.updateGlobalSave({player_color .. ".autoSnap", ENABLE_AUTO_SNAP})
-        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
-        SAVED_DATA.PLAYER[player_color].autoSnap = ENABLE_AUTO_SNAP
     end)
 end
 
@@ -139,12 +142,7 @@ function MovementMeasurement.createMoveToken(my_token, player_color, show_only_t
 
     move_token.getComponent("BoxCollider").set("enabled",false)
 
-    if not ENABLE_AUTO_SNAP then
-        SNAP_THRESHOLD = math.huge
-    end
-
-
-    move_token.setVar("snapThreshold", SNAP_THRESHOLD)
+    move_token.setVar("snapThreshold", MovementMeasurement.autoSnapOn(player_color) and SNAP_THRESHOLD or math.huge)
 
     if show_only_to_player then
         move_token.setInvisibleTo(utils.hideFromAllButPlayer(player_color))
@@ -188,7 +186,6 @@ function onLoad()
     measuredObject = self.getVar("measuredObject")
     snapThreshold = self.getVar("snapThreshold") or 5
     drawCircles("far")
-    currentRange = "far"
 end
 
 function onUpdate()
@@ -215,16 +212,12 @@ function onUpdate()
         snappingEnabled = true
     end
 
-    if mDistance <= 8.9 then 
-        self.editButton({index = 0, label = "Very\nClose"})
-        self.setColorTint(ranges.veryClose.color)
-    elseif mDistance > 8.9 and mDistance <= 17.7 then
-        self.editButton({index = 0, label = "Close"})
-        self.setColorTint(ranges.close.color)
-    elseif mDistance > 17.7 then
-        self.editButton({index = 0, label = "Far"})
-        self.setColorTint(ranges.far.color)
-    end
+    -- Repaint only when the band changes: editButton and setColorTint every frame cost frame time.
+    local range = mDistance <= 8.9 and "veryClose" or (mDistance <= 17.7 and "close" or "far")
+    if range == currentRange then return end
+    currentRange = range
+    self.editButton({index = 0, label = ({veryClose = "Very\nClose", close = "Close", far = "Far"})[range]})
+    self.setColorTint(ranges[range].color)
 end
 
 function drawCircles(maxRange)
