@@ -76,5 +76,22 @@ export default async function ({ lua, tts, sleep }) {
     return JSON.encode({ offset = t.getVar("flyOffset"), base = b ~= nil and not b.isDestroyed() })`));
   ok('fly down returns to the ground', down.offset === 0, `offset=${down.offset}`);
   ok('fly down removes the height base', !down.base);
+
+  // Requirement: auto snap is per player. Black turning it off disables snapping for Black only,
+  // and another player's choice does not affect Black. The choice is saved with the table.
+  const snapThreshold = async () => {
+    act('grab'); await sleep(1200);
+    const t = g(`local m = getObjectFromGUID("${TOKEN}").getVar("moveToken")
+      local s = m and m.getVar("snapThreshold") return s == math.huge and "off" or tostring(s)`);
+    act('drop'); await sleep(1200);
+    return t;
+  };
+  g('SAVED_DATA.PLAYER.Black = { autoSnap = false } return ""');
+  ok('Black with auto snap off gets no snapping', (await snapThreshold()) === 'off');
+  g('SAVED_DATA.PLAYER.Black = nil SAVED_DATA.PLAYER.Red = { autoSnap = false } return ""');
+  const black = await snapThreshold();
+  ok("Red's choice does not change Black's snapping", black !== 'off' && Number(black) > 0, black);
+  ok('auto snap choices are saved with the table', /"Red":\{"autoSnap":false\}/.test(g('return onSave()')), g('return onSave()'));
+  g('SAVED_DATA.PLAYER.Red = nil return ""');
   return results;
 }

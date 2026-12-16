@@ -29,6 +29,14 @@ Newest entries at the bottom of each section.
   - Update token is GM-only, and refuses a pasted script that contains `setLuaScript` (the bag copies its templates, and TTS 2.0 would stop Global).
   - Spawned NPCs were set up twice (`useFromBag` ran its setup on the half-loaded object and again in the spawn callback), which also advanced name pairing twice. Now only the callback runs.
 
+### Low-impact review (2026-12-16)
+
+- **Auto snap is per player and saved.** It was one switch shared by everyone, the saved choice was never read, and turning it off set the snap distance to infinity until the next load. Each player's choice now lives in `SAVED_DATA.PLAYER` and is read when they pick a token up.
+- **NPC Commander events fire once.** Global's `event_subscribe` keeps one listener per event, object and function, and looks the object up when the event fires. Before, every script reload of the commander added another listener, so Parse and note creation ran twice.
+- **Fear bowl:** label positions are parsed as three numbers (other text is refused instead of erroring), a missing label in the GM notes keeps the default, and the count label is rewritten only when the count changes.
+- **Removed dead code:** `src/core/updater.lua` (loaded by Global, never called) and `src/modules/json_note.lua` (not used).
+- **auto_black token** (219a6b, beside the NPC Commander) is on the table in TS_Save_106. Loading the table as White moves the GM to Black about 4 s after it is ready.
+
 ### Pre-session sweep (2026-12-16)
 
 - **Monster tokens:** hidden state and conditions are saved, so a hidden monster stays hidden after a save/load or rewind. Fresh spawns start visible with no conditions. Set Name is GM-only (it only warned before).
@@ -45,7 +53,7 @@ Newest entries at the bottom of each section.
 - `.mcp.json`: official TTS MCP server (`tts.exe mcp`).
 - `tools/tts.mjs`: CLI wrapper shared by the scripts below.
 - `tools/deploy.mjs <bundle...> [--save file]`: pushes `dist/` bundles to every object running them, including templates inside infinite bags, then reloads. After a `player_injector` deploy it clicks Link on each checker.
-- `tests/run.mjs [filter] [--keep]`: live test suite. It snapshots the table, runs `tests/cases/*.lua` and `*.mjs`, fails on new script errors in chat, then restores the table. `.mjs` cases act as a player through the CLI (grab, move, drop). 83 checks as of 2026-12-16.
+- `tests/run.mjs [filter] [--keep]`: live test suite. It snapshots the table, runs `tests/cases/*.lua` and `*.mjs`, fails on new script errors in chat, then restores the table. `.mjs` cases act as a player through the CLI (grab, move, drop). 91 checks as of 2026-12-16.
 - `tests/cases/hotseat.mjs`: multiplayer rules, run in a hotseat game (`tts call session.start --args '{"mode":"hotseat","players":3}'`, load the table, seat Black/Red/Blue). It skips itself otherwise. 8/8 on 2026-12-16.
 - Global `flyUp`/`flyDown` (`main.lua`) do what the Fly Up/Down menu does, for tests and other scripts.
 
@@ -58,8 +66,7 @@ Newest entries at the bottom of each section.
 ## Known gaps / follow-ups
 
 - Not covered by tests: fog controller (not on the current table), mirror pins (none on the table), real network clients (hotseat runs on one PC, so client UI sync and object ownership are untested).
-- The auto_black token is not on the table in TS_Save_106 or 105, so the GM joins as White.
-- Open review items, low impact: move-token button points at Global `onLoad` (0×0, not clickable); auto-snap preference is always on (`movement_measurement.lua:11`); npc_commander adds a duplicate event listener on each reload; board_mirror `colored(nil)` for legacy links; fear bowl label input without spaces errors; leaked globals (`_side`, `move_token`, `player_clicker_color`); `json_note.lua` and `updater.lua` are dead code.
+- Left as is on purpose (low-impact review, 2026-12-16): the move-token button points at Global `onLoad` but is 0×0 and cannot be clicked; the board mirror's follow loop has no cap for a token that never rests; the diorama stacker scans the table after edits (intended for live editing); `_side` and `move_token` are globals inside one object's script each; `#getSeatedPlayers() == 1` turns on solo-prep helpers.
 - Read-after-write audit (2026-12-16): no live code reads UI state back in the same frame. The remaining `getXmlTable`/`getAttribute` reads are in `src/deprecated/` and `src/modules/injected/player.lua`, and neither is bundled. Garden's `UI.getXml()` runs 2+ frames after loading.
 - `src/modules/injected/player.lua` looks unused (the injected mini script lives inside `player_injector.lua`).
 - The TTS static checker flags about 60 possible nil values in `board_mirror`; most are probably false positives.

@@ -50,7 +50,6 @@ require("src.data.config")
 -- Laod core modules
 local EventDispatcher = require("src.core.event_dispatcher")
 local utils = require("src.core.utils")
-local updater = require("src.core.updater")
 local promise = require("src.core.promise")
 local movement_measurement = require("src.core.movement_measurement")
 local flying = require("src.core.flying")
@@ -200,16 +199,21 @@ function initializeTableComponents()
     end
 end
 
+-- One listener per event, object and function: an object subscribes again every time its script
+-- reloads. The object is looked up when the event fires, so a reloaded one is still reached.
+local subscribed = {}
+
 function event_subscribe(params)
     local eventName = params.eventName
     local guid = params.guid
     local functionName = params.functionName
-    local object = getObjectFromGUID(guid)
-    if object ~= nil then
-        EventDispatcher.subscribe(eventName, function(...)
-            object.call(functionName, {...})
-        end)
-    end
+    local key = eventName .. "|" .. guid .. "|" .. functionName
+    if subscribed[key] or getObjectFromGUID(guid) == nil then return end
+    subscribed[key] = true
+    EventDispatcher.subscribe(eventName, function(...)
+        local object = getObjectFromGUID(guid)
+        if object ~= nil then object.call(functionName, {...}) end
+    end)
 end
 
 function event_broadcast(params)
@@ -3664,8 +3668,14 @@ move_token = nil
 MovementMeasurement.measuring = { }
 MovementMeasurement.timers = {}
 
-local ENABLE_AUTO_SNAP = (SAVED_DATA.PLAYER[player_color] and SAVED_DATA.PLAYER[player_color].autoSnap ~= nil) or true
 local SNAP_THRESHOLD = 10
+
+-- Auto snap is a per-player setting kept in SAVED_DATA (saved by Global's onSave).
+-- It is on unless that player turned it off.
+function MovementMeasurement.autoSnapOn(player_color)
+    local prefs = SAVED_DATA.PLAYER[player_color]
+    return not (prefs and prefs.autoSnap == false)
+end
 
 local MEASUREMENT_TIMEOUT = 5
 
@@ -3686,17 +3696,14 @@ function MovementMeasurement.create(target)
 
     target.addContextMenuItem("Toggle auto snap",
     function(player_color)
-        ENABLE_AUTO_SNAP = not ENABLE_AUTO_SNAP
-        if ENABLE_AUTO_SNAP then
+        local on = not MovementMeasurement.autoSnapOn(player_color)
+        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
+        SAVED_DATA.PLAYER[player_color].autoSnap = on
+        if on then
             Utils.success("Auto snap enabled", player_color)
         else
             Utils.error("Auto snap disabled", player_color)
         end
-
-        -- TODO: Implement the global save function
-        -- Utils.updateGlobalSave({player_color .. ".autoSnap", ENABLE_AUTO_SNAP})
-        SAVED_DATA.PLAYER[player_color] = SAVED_DATA.PLAYER[player_color] or {}
-        SAVED_DATA.PLAYER[player_color].autoSnap = ENABLE_AUTO_SNAP
     end)
 end
 
@@ -3795,12 +3802,7 @@ function MovementMeasurement.createMoveToken(my_token, player_color, show_only_t
 
     move_token.getComponent("BoxCollider").set("enabled",false)
 
-    if not ENABLE_AUTO_SNAP then
-        SNAP_THRESHOLD = math.huge
-    end
-
-
-    move_token.setVar("snapThreshold", SNAP_THRESHOLD)
+    move_token.setVar("snapThreshold", MovementMeasurement.autoSnapOn(player_color) and SNAP_THRESHOLD or math.huge)
 
     if show_only_to_player then
         move_token.setInvisibleTo(utils.hideFromAllButPlayer(player_color))
@@ -3960,52 +3962,6 @@ function Promise.WaitTime(time, callback_function)
 end
 
 return Promise
-end)
-__bundle_register("src.core.updater", function(require, _LOADED, __bundle_register, __bundle_modules)
-require("src.core.utils")
-
-Updater = {}
-
-local currentVersion = "2.0.0" -- This version is hardcoded in the script
-
-function Updater.checkForUpdates()
-    WebRequest.get(versionCheckURL, function(request)
-        if request.is_done and request.is_success then
-            local latestVersion = request.text
-            -- Trim whitespace or other characters from the response
-            latestVersion = latestVersion:match("^%s*(.-)%s*$")
-
-            if latestVersion ~= currentVersion then
-                -- UPDATE AVAILABLE! Broadcast an event with the data.
-                -- Don't create UI here. Just announce the news.
-                print("Update found: " .. latestVersion)
-                Global.call("EventDispatcher.broadcast", {
-                    eventName = "updateAvailable",
-                    versionInfo = {
-                        current = currentVersion,
-                        latest = latestVersion
-                    }
-                })
-            else
-                -- System is up-to-date.
-                print("System is up to date.")
-                Global.call("EventDispatcher.broadcast", {eventName = "systemUpToDate"})
-            end
-        else
-            -- FAILED TO CHECK! Broadcast a different event.
-            Global.call("EventDispatcher.broadcast", {
-                eventName = "updateCheckFailed",
-                error = request.error
-            })
-        end
-    end)
-end
-
-function Updater.getCurrentVersion()
-    return currentVersion
-end
-
-return Updater
 end)
 __bundle_register("src.core.event_dispatcher", function(require, _LOADED, __bundle_register, __bundle_modules)
 require("src.core.utils")

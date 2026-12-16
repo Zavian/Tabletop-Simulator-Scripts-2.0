@@ -35,5 +35,20 @@ export default async function ({ lua, sleep }) {
   const notes = on(FEAR, 'updateGMNote() return self.getGMNotes()');
   const parsed = JSON.parse(notes);
   ok('label change keeps the fear bowl bag links', parsed.add_bag && parsed.remove_bag, notes);
+
+  // Requirement: label positions are three numbers; anything else is refused without an error.
+  const vec = (s) => on(FEAR, `local v = createVector(${JSON.stringify(s)}) return v and (v[1] .. "," .. v[2] .. "," .. v[3]) or "nil"`);
+  ok('"1 2 3" is a label position', vec('1 2 3') === '1,2,3', vec('1 2 3'));
+  ok('extra spaces are fine', vec('  0  -2   1.5 ') === '0,-2,1.5', vec('  0  -2   1.5 '));
+  ok('"5" is refused', vec('5') === 'nil' && on(FEAR, 'return tostring(isValidVector("5"))') === 'false');
+  ok('"a b c" is refused', vec('a b c') === 'nil');
+
+  // Requirement: an object that subscribes twice (as on every script reload) is called once per event.
+  const RULER = 'bc8867';
+  on(RULER, 'PROBE_HITS = 0 function probeHit() PROBE_HITS = PROBE_HITS + 1 end return ""');
+  lua(`for i = 1, 2 do event_subscribe({ eventName = "__probe", guid = "${RULER}", functionName = "probeHit" }) end
+    event_broadcast({ eventName = "__probe" }) return ""`);
+  await sleep(500);
+  ok('a twice-subscribed object is called once', on(RULER, 'return tostring(PROBE_HITS)') === '1', on(RULER, 'return tostring(PROBE_HITS)'));
   return results;
 }

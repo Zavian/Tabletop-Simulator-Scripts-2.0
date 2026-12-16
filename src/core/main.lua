@@ -6,7 +6,6 @@ require('src.data.config')
 -- Laod core modules
 local EventDispatcher = require('src.core.event_dispatcher')
 local utils = require('src.core.utils')
-local updater = require('src.core.updater')
 local promise = require('src.core.promise')
 local movement_measurement = require('src.core.movement_measurement')
 local flying = require('src.core.flying')
@@ -156,16 +155,21 @@ function initializeTableComponents()
     end
 end
 
+-- One listener per event, object and function: an object subscribes again every time its script
+-- reloads. The object is looked up when the event fires, so a reloaded one is still reached.
+local subscribed = {}
+
 function event_subscribe(params)
     local eventName = params.eventName
     local guid = params.guid
     local functionName = params.functionName
-    local object = getObjectFromGUID(guid)
-    if object ~= nil then
-        EventDispatcher.subscribe(eventName, function(...)
-            object.call(functionName, {...})
-        end)
-    end
+    local key = eventName .. "|" .. guid .. "|" .. functionName
+    if subscribed[key] or getObjectFromGUID(guid) == nil then return end
+    subscribed[key] = true
+    EventDispatcher.subscribe(eventName, function(...)
+        local object = getObjectFromGUID(guid)
+        if object ~= nil then object.call(functionName, {...}) end
+    end)
 end
 
 function event_broadcast(params)
