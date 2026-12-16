@@ -2358,7 +2358,11 @@ function BoardMirror.onRotate(obj)
 end
 
 function BoardMirror.onDestroy(obj)
-    if state == nil or isGhost(obj) then return end
+    if state == nil then return end
+    -- While a table closes, TTS tears objects down before this runs and reading
+    -- their tags raises a null-reference error; there is nothing to clean up then.
+    local readable, ghost = pcall(isGhost, obj)
+    if not readable or ghost then return end
     -- Some objects have no GUID (TTS destroys them too when a table closes).
     local guid = obj.getGUID()
     if guid == nil then return end
