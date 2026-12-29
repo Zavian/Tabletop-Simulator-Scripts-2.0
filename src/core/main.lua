@@ -11,6 +11,7 @@ local movement_measurement = require('src.core.movement_measurement')
 local flying = require('src.core.flying')
 local board_mirror = require('src.core.board_mirror')
 local garden = require('src.core.garden')
+local stand_upright = require('src.core.stand_upright')
 
 -- Load UI Manager
 
@@ -214,3 +215,4 @@ end
 -- above already exist and get chained rather than replaced.
 board_mirror.attach()
 garden.attach()
+stand_upright.attach()

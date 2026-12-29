@@ -158,7 +158,8 @@ OBJECT_TAGS = {
     player = "player_token",
     board_mirror_master = "board_mirror_master",
     board_mirror_slave = "board_mirror_slave",
-    board_mirror_ghost = "board_mirror_ghost"
+    board_mirror_ghost = "board_mirror_ghost",
+    stand_upright = "stand_upright"
 }
 
 SAVED_DATA = {
