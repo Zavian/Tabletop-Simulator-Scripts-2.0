@@ -38,6 +38,15 @@ Shows the tokens on one board as flat, colored shadows on other boards, e.g. a f
 * Shadows are invisible to whoever their token is invisible to, and pings never cross onto something the pinging player cannot see.
 * Shadows are blue for players, the token's tint otherwise, pink-tinted when the token is face down, and highlighted in your color while you carry the token.
 
+## Stand Upright
+
+Keeps minis from falling over, also on the slopes of a 3D map. There is one tag, `stand_upright`, and it works in two places:
+
+* **On a map**: every token tagged `movement_measurement` stands upright on it.
+* **On a piece**: that piece stands upright wherever you put it down.
+
+Right-click > **Tags** to add it. Pick a piece up and it moves normally again. Pieces laid on their side are left alone. A 3D map needs a Mesh Collider with **Non-Convex** ticked, and has to be locked.
+
 ## Who am I?
 
 I'm a developer that has taken under his responsibility to recreate a series of tools to ease DnD (soon Daggerheart) into Tabletop Simulator. Don't think of me of anything as I am far from expert on the tool, however the scrips present in this page can be used in all sorts of manners, just be aware that there is close to no documentation, you can still concact me if you need to understand anything from the project.

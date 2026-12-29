@@ -189,7 +189,8 @@ function Flying.spawnGroundIndicator(target, offset)
             if originalTags then
                 local filteredTags = {}
                 for _, tag in ipairs(originalTags) do
-                    if tag ~= OBJECT_TAGS.flying and tag ~= OBJECT_TAGS.movement_measurement then
+                    if tag ~= OBJECT_TAGS.flying and tag ~= OBJECT_TAGS.movement_measurement
+                        and tag ~= OBJECT_TAGS.stand_upright then
                         table.insert(filteredTags, tag)
                     end
                 end
